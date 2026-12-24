@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarClock, CheckCircle2, CircleDollarSign, ClipboardList, Coins, Info, Leaf, Package, ShieldAlert, ShoppingCart, TrendingDown, Wallet } from 'lucide-react';
-import { ingredientCatalog } from '../data/mockData.js';
+import { AlertTriangle, ArrowDownRight, ArrowUpRight, CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, Leaf, Package, PackageX, Pencil, Plus, Search, ShieldAlert, ShoppingCart, Trash2, TrendingDown, Wallet, X } from 'lucide-react';
+import { ingredientCatalog, initialDishes, todayISO } from '../data/mockData.js';
 import { dayDifference, formatDate, formatLKR, sumBy } from '../utils.js';
 import StockPlannerPanel from '../components/StockPlannerPanel.jsx';
 import { Notice, PageHeading, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
@@ -11,6 +11,163 @@ const periodOptions = [
   { id: 'week', label: '7 days' },
   { id: 'month', label: '30 days' },
 ];
+
+const INVENTORY_STORAGE_KEY = 'inventory-items-v1';
+const UNIT_OPTIONS = ['kg', 'L', 'units'];
+const emptyItemForm = { name: '', unit: 'kg', costPerUnit: '', stock: '', expiryInDays: '', expectedUsage: '' };
+
+function loadInventory() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(INVENTORY_STORAGE_KEY));
+    if (Array.isArray(saved)) return saved;
+  } catch { /* fall back to the demo catalogue */ }
+  return ingredientCatalog;
+}
+
+// Derives the demonstration risk fields from the values an admin enters.
+function buildInventoryItem(form, existing) {
+  const stock = Math.max(0, Number(form.stock) || 0);
+  const expiryInDays = Math.max(0, Math.round(Number(form.expiryInDays) || 0));
+  const expectedUsage = Math.max(0, Number(form.expectedUsage) || 0);
+  const expectedUsageBeforeExpiry = Math.round(expectedUsage * Math.min(1, expiryInDays / 7) * 10) / 10;
+  const surplus = Math.max(0, stock - expectedUsageBeforeExpiry);
+  const expiryPoints = expiryInDays <= 1 ? 55 : expiryInDays <= 3 ? 45 : expiryInDays <= 7 ? 30 : expiryInDays <= 14 ? 15 : 5;
+  const riskScore = Math.min(100, Math.round(expiryPoints + (stock > 0 ? (surplus / stock) * 40 : 0)));
+  const risk = riskScore >= 70 ? 'High' : riskScore >= 40 ? 'Medium' : 'Low';
+  const understock = stock < expectedUsage;
+  const overstock = stock > expectedUsageBeforeExpiry * 1.25 && expiryInDays <= 14;
+  const flags = [expiryInDays <= 3 && 'Near expiry', overstock && 'overstock', understock && 'Understock'].filter(Boolean);
+  const factors = [
+    expiryInDays <= 1 ? 'Expiry is tomorrow or sooner' : expiryInDays <= 7 ? `Expiry is within ${expiryInDays} days` : 'Remaining shelf life is comfortable',
+    surplus > 0 ? `About ${Math.round(surplus * 10) / 10} ${form.unit} may remain beyond expected use` : 'Stock is within expected use',
+    understock ? 'Forecast use exceeds current stock' : 'No recorded waste for this new item',
+  ];
+  return {
+    id: existing?.id ?? `item-${Date.now().toString(36)}`,
+    name: form.name.trim(),
+    unit: form.unit,
+    costPerUnit: Math.max(0, Number(form.costPerUnit) || 0),
+    stock,
+    expiryInDays,
+    expectedUsage,
+    expectedUsageBeforeExpiry,
+    historicalWaste: existing?.historicalWaste ?? 0,
+    riskScore,
+    risk,
+    status: flags.length ? flags.join(' · ') : 'In range',
+    factors,
+    recommendation: risk === 'High' ? 'Use this stock first, review the next purchase, and prioritise dishes that use it.' : risk === 'Medium' ? 'Monitor daily usage and avoid increasing the next order.' : 'Maintain the current purchasing rhythm and rotate by delivery date.',
+  };
+}
+
+const itemToForm = (item) => ({ name: item.name, unit: item.unit, costPerUnit: item.costPerUnit, stock: item.stock, expiryInDays: item.expiryInDays, expectedUsage: item.expectedUsage });
+
+function ItemForm({ initial, onSave, onClose }) {
+  const isEditing = Boolean(initial);
+  const [form, setForm] = useState(initial ? itemToForm(initial) : emptyItemForm);
+  const [error, setError] = useState('');
+  const set = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
+  const submit = (event) => {
+    event.preventDefault();
+    if (!form.name.trim()) return setError('Enter an item name.');
+    if ([form.costPerUnit, form.stock, form.expiryInDays, form.expectedUsage].some((value) => value === '')) return setError('Fill in cost, stock, days to expiry and expected use.');
+    onSave(buildInventoryItem(form, initial));
+  };
+  return <form className="add-item-form" onSubmit={submit}>
+    <div className="add-item-head"><strong>{isEditing ? `Edit ${initial.name}` : 'Add inventory item'}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
+    <div className="add-item-grid">
+      <label className="wide"><span>Item name</span><input type="text" value={form.name} onChange={set('name')} placeholder="e.g. Green chilli" autoFocus /></label>
+      <label><span>Unit</span><select value={form.unit} onChange={set('unit')}>{UNIT_OPTIONS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
+      <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.costPerUnit} onChange={set('costPerUnit')} placeholder="0" /></label>
+      <label><span>Current stock</span><input type="number" min="0" step="any" value={form.stock} onChange={set('stock')} placeholder="0" /></label>
+      <label><span>Days to expiry</span><input type="number" min="0" step="1" value={form.expiryInDays} onChange={set('expiryInDays')} placeholder="0" /></label>
+      <label><span>Expected use / 7d</span><input type="number" min="0" step="any" value={form.expectedUsage} onChange={set('expectedUsage')} placeholder="0" /></label>
+    </div>
+    {error && <p className="add-item-error" role="alert">{error}</p>}
+    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary">{isEditing ? <><CheckCircle2 size={15} /> Save changes</> : <><Plus size={15} /> Add item</>}</button></div>
+  </form>;
+}
+
+const WASTE_REASONS = ['Expired stock', 'Spoilage', 'Overstocking', 'Excess preparation'];
+
+function WasteForm({ item, onSave, onClose }) {
+  const [quantity, setQuantity] = useState('');
+  const [reason, setReason] = useState(item.expiryInDays <= 1 ? 'Expired stock' : 'Spoilage');
+  const [error, setError] = useState('');
+  const amount = Number(quantity);
+  const submit = (event) => {
+    event.preventDefault();
+    if (!(amount > 0)) return setError('Enter the quantity that was wasted.');
+    if (amount > item.stock) return setError(`Only ${item.stock} ${item.unit} is in stock.`);
+    onSave(amount, reason);
+  };
+  return <form className="add-item-form waste-form" onSubmit={submit}>
+    <div className="add-item-head"><strong>Record waste · {item.name}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
+    <div className="add-item-grid">
+      <label><span>Quantity wasted ({item.unit})</span><input type="number" min="0" step="any" value={quantity} onChange={(event) => { setQuantity(event.target.value); setError(''); }} placeholder="0" autoFocus /></label>
+      <label><span>Reason</span><select value={reason} onChange={(event) => setReason(event.target.value)}>{WASTE_REASONS.map((entry) => <option key={entry} value={entry}>{entry}</option>)}</select></label>
+      <label><span>Estimated loss</span><input type="text" readOnly value={formatLKR(Math.max(0, amount || 0) * item.costPerUnit)} /></label>
+    </div>
+    <p className="waste-form-hint">Current stock {item.stock} {item.unit} → {roundQty(Math.max(0, item.stock - (amount || 0)))} {item.unit}. A record is added to Cost &amp; savings and today’s date is used.</p>
+    {error && <p className="add-item-error" role="alert">{error}</p>}
+    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary"><PackageX size={15} /> Record waste</button></div>
+  </form>;
+}
+
+const roundQty = (value) => Math.round(value * 1000) / 1000;
+
+// Cooking a dish deducts its recipe ingredients (per portion x portions) from the matching inventory items.
+function CookDishPanel({ items, onConsume }) {
+  const [dishId, setDishId] = useState(initialDishes[0].id);
+  const [portions, setPortions] = useState('10');
+  const [overrides, setOverrides] = useState({});
+  const [message, setMessage] = useState(null);
+  const dish = initialDishes.find((entry) => entry.id === dishId);
+  const portionCount = Math.max(0, Number(portions) || 0);
+
+  const lines = dish.recipe.map((line) => {
+    const item = items.find((entry) => entry.id === line.ingredientId);
+    const raw = overrides[line.ingredientId];
+    const needed = raw !== undefined ? Math.max(0, Number(raw) || 0) : roundQty(line.amount * portionCount);
+    return { ...line, item, needed, input: raw !== undefined ? raw : String(needed) };
+  });
+  const missing = lines.filter((line) => !line.item);
+  const short = lines.filter((line) => line.item && line.needed > line.item.stock);
+  const canCook = portionCount > 0 && missing.length === 0 && short.length === 0 && lines.some((line) => line.needed > 0);
+
+  const reset = () => { setOverrides({}); setMessage(null); };
+  const cook = () => {
+    onConsume(lines.map((line) => ({ id: line.item.id, amount: line.needed })));
+    setMessage(`${portionCount} × ${dish.name} cooked. ${lines.map((line) => `${line.item.name} ${line.item.stock} → ${roundQty(line.item.stock - line.needed)} ${line.item.unit}`).join(' · ')}`);
+    setOverrides({});
+  };
+
+  return <Panel title="Cook a dish · auto-update stock" subtitle="Choose a dish and the number of portions. The recipe quantities are deducted from the matching inventory items.">
+    <div className="cook-controls">
+      <label><span>Dish</span><select value={dishId} onChange={(event) => { setDishId(event.target.value); reset(); }}>{initialDishes.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
+      <label><span>Portions</span><input type="number" min="1" step="1" value={portions} onChange={(event) => { setPortions(event.target.value); setOverrides({}); setMessage(null); }} /></label>
+      <button type="button" className="button-primary" disabled={!canCook} onClick={cook}><ChefHat size={15} /> Cook &amp; deduct stock</button>
+    </div>
+    <div className="table-wrap">
+      <table className="cook-table">
+        <thead><tr><th>Ingredient</th><th>Needed (editable)</th><th>In stock</th><th>After cooking</th></tr></thead>
+        <tbody>{lines.map((line) => {
+          const after = line.item ? roundQty(line.item.stock - line.needed) : null;
+          const isShort = line.item && after < 0;
+          return <tr key={line.ingredientId}>
+            <td><div className="table-primary">{line.item ? line.item.name : line.ingredientId}</div>{!line.item && <div className="table-secondary">Not in the inventory list</div>}</td>
+            <td><input className="model-lag-input" type="number" min="0" step="any" aria-label={`Quantity of ${line.ingredientId} needed`} value={line.input} onChange={(event) => { setOverrides((previous) => ({ ...previous, [line.ingredientId]: event.target.value })); setMessage(null); }} /> <span className="muted">{line.unit}</span></td>
+            <td>{line.item ? <>{line.item.stock} <span className="muted">{line.item.unit}</span></> : '—'}</td>
+            <td>{line.item ? <strong className={isShort ? 'cook-short' : ''}>{isShort ? `Short by ${roundQty(-after)}` : after} <span className="muted">{line.item.unit}</span></strong> : '—'}</td>
+          </tr>;
+        })}</tbody>
+      </table>
+    </div>
+    {missing.length > 0 && <Notice tone="warning">{missing.map((line) => line.ingredientId).join(', ')} {missing.length === 1 ? 'is' : 'are'} not in the inventory list, so this dish cannot be cooked until {missing.length === 1 ? 'it is' : 'they are'} added again.</Notice>}
+    {short.length > 0 && <Notice tone="warning">Not enough stock for {short.map((line) => line.item.name).join(', ')}. Lower the portions or restock first.</Notice>}
+    {message && <Notice>{message}</Notice>}
+  </Panel>;
+}
 
 function costFor(record) {
   return Math.max(0, Number(record.quantity) || 0) * Math.max(0, Number(record.unitCost) || 0);
@@ -34,23 +191,50 @@ function BarLine({ label, value, max, valueLabel, subLabel }) {
   </div>;
 }
 
-function RiskOverview({ onOpenFinancials }) {
+function RiskOverview({ onOpenFinancials, items, onAddItem, onUpdateItem, onDeleteItem, onConsume, onRecordWaste }) {
+  const [wastingId, setWastingId] = useState(null);
+  const [wasteNotice, setWasteNotice] = useState('');
+  const wastingItem = items.find((item) => item.id === wastingId);
   const [selectedId, setSelectedId] = useState('chicken');
-  const selected = ingredientCatalog.find((item) => item.id === selectedId) || ingredientCatalog[0];
-  const highCount = ingredientCatalog.filter((item) => item.risk === 'High').length;
-  const mediumCount = ingredientCatalog.filter((item) => item.risk === 'Medium').length;
-  const understockCount = ingredientCatalog.filter((item) => item.status.toLowerCase().includes('understock')).length;
+  const [showForm, setShowForm] = useState(false);
+  const [editingId, setEditingId] = useState(null);
+  const [query, setQuery] = useState('');
+  const [riskFilter, setRiskFilter] = useState('All');
+  const [sortKey, setSortKey] = useState('default');
+  const filtersActive = query.trim() !== '' || riskFilter !== 'All' || sortKey !== 'default';
+  const visibleItems = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const sorters = {
+      risk: (a, b) => b.riskScore - a.riskScore,
+      expiry: (a, b) => a.expiryInDays - b.expiryInDays,
+      name: (a, b) => a.name.localeCompare(b.name),
+      stock: (a, b) => a.stock - b.stock,
+    };
+    const matches = items.filter((item) => (riskFilter === 'All' || item.risk === riskFilter) && (!needle || item.name.toLowerCase().includes(needle)));
+    return sorters[sortKey] ? [...matches].sort(sorters[sortKey]) : matches;
+  }, [items, query, riskFilter, sortKey]);
+  const clearFilters = () => { setQuery(''); setRiskFilter('All'); setSortKey('default'); };
+  const editingItem = items.find((item) => item.id === editingId);
+  const closeForm = () => { setShowForm(false); setEditingId(null); };
+  const commitStock = (item, value) => {
+    if (value === '' || Number(value) === item.stock) return;
+    onUpdateItem(buildInventoryItem({ ...itemToForm(item), stock: Math.max(0, Number(value) || 0) }, item));
+  };
+  const selected = items.find((item) => item.id === selectedId) || items[0];
+  const highCount = items.filter((item) => item.risk === 'High').length;
+  const mediumCount = items.filter((item) => item.risk === 'Medium').length;
+  const understockCount = items.filter((item) => item.status.toLowerCase().includes('understock')).length;
   const alertRows = useMemo(() => {
     const rows = [];
-    ingredientCatalog.forEach((item) => {
+    items.forEach((item) => {
       if (item.expiryInDays <= 3) rows.push({ id: `${item.id}-expiry`, item, type: 'Near expiry', message: `Expiry in ${item.expiryInDays} day${item.expiryInDays === 1 ? '' : 's'}; compare stock with expected use.`, tone: 'orange' });
       if (item.riskScore >= 70) rows.push({ id: `${item.id}-risk`, item, type: 'High waste risk', message: item.riskScore >= 85 ? 'Stock, shelf life, and historical waste signals combine to elevate risk.' : 'Expiry and projected usage suggest preventable waste exposure.', tone: 'red' });
       if (item.stock > item.expectedUsageBeforeExpiry * 1.25 && item.expiryInDays <= 14) rows.push({ id: `${item.id}-overstock`, item, type: 'Overstock', message: `${item.stock} ${item.unit} on hand vs. ${item.expectedUsageBeforeExpiry} ${item.unit} expected use before expiry.`, tone: 'orange' });
       if (item.stock < item.expectedUsage) rows.push({ id: `${item.id}-understock`, item, type: 'Understock', message: `Forecast usage (${item.expectedUsage} ${item.unit}) exceeds stock (${item.stock} ${item.unit}).`, tone: 'blue' });
     });
     return rows;
-  }, []);
-  const riskExposure = ingredientCatalog.reduce((sum, item) => {
+  }, [items]);
+  const riskExposure = items.reduce((sum, item) => {
     const quantityAtRisk = item.expiryInDays <= 7 ? Math.max(0, item.stock - item.expectedUsageBeforeExpiry) : 0;
     return sum + quantityAtRisk * item.costPerUnit;
   }, 0);
@@ -74,25 +258,43 @@ function RiskOverview({ onOpenFinancials }) {
       </div>
     </Panel>
 
-    <Panel title="Ingredient inventory" subtitle="Select an ingredient to see the factors behind its simulated risk score." action={<span className="micro-tag">Illustrative scores · 0–100</span>}>
+    <Panel title="Ingredient inventory" subtitle="Select an ingredient to see the factors behind its simulated risk score." action={<div className="inventory-actions"><span className="micro-tag">Illustrative scores · 0–100</span><button type="button" className="button-primary" onClick={() => { setEditingId(null); setWastingId(null); setShowForm((open) => !open); }}><Plus size={15} /> Add item</button></div>}>
+      {(showForm || editingItem) && <ItemForm key={editingItem?.id ?? 'new'} initial={editingItem} onClose={closeForm} onSave={(item) => { editingItem ? onUpdateItem(item) : onAddItem(item); setSelectedId(item.id); closeForm(); }} />}
+      {wastingItem && <WasteForm key={wastingItem.id} item={wastingItem} onClose={() => setWastingId(null)} onSave={(quantity, reason) => { onRecordWaste(wastingItem, quantity, reason); setWasteNotice(`Recorded ${quantity} ${wastingItem.unit} of ${wastingItem.name} as ${reason.toLowerCase()} (${formatLKR(quantity * wastingItem.costPerUnit)}). Stock reduced and the record was added to Cost & savings.`); setWastingId(null); }} />}
+      {wasteNotice && <div className="waste-notice"><Notice>{wasteNotice}</Notice><button type="button" className="inventory-clear" onClick={() => { setWasteNotice(''); onOpenFinancials(); }}>View in Cost &amp; savings</button></div>}
+      <div className="inventory-toolbar">
+        <label className="inventory-search"><Search size={16} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search ingredients…" aria-label="Search ingredients" /></label>
+        <div className="risk-filter" role="group" aria-label="Filter by risk level">{['All', 'High', 'Medium', 'Low'].map((level) => <button type="button" key={level} className={`${riskFilter === level ? 'active' : ''} ${level.toLowerCase()}`} aria-pressed={riskFilter === level} onClick={() => setRiskFilter(level)}>{level}</button>)}</div>
+        <label className="inventory-sort"><span>Sort by</span><select value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
+          <option value="default">Default order</option>
+          <option value="risk">Risk score (high → low)</option>
+          <option value="expiry">Expiry (soonest first)</option>
+          <option value="stock">Stock (low → high)</option>
+          <option value="name">Name (A → Z)</option>
+        </select></label>
+        <span className="inventory-count">Showing {visibleItems.length} of {items.length}{filtersActive && <button type="button" className="inventory-clear" onClick={clearFilters}>Clear</button>}</span>
+      </div>
       <div className="table-wrap">
         <table className="inventory-table">
-          <thead><tr><th>Ingredient</th><th>Current stock</th><th>Expiry</th><th>Expected use / 7d</th><th>Waste risk</th><th>Status</th></tr></thead>
-          <tbody>{ingredientCatalog.map((item) => (
-            <tr className={selectedId === item.id ? 'selected-row' : ''} key={item.id} onClick={() => setSelectedId(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(item.id); }}>
+          <thead><tr><th>Ingredient</th><th>Current stock</th><th>Expiry</th><th>Expected use / 7d</th><th>Waste risk</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
+          <tbody>{visibleItems.length === 0 && <tr><td colSpan={7} className="inventory-empty">{items.length === 0 ? 'No inventory items yet. Use “Add item” to start tracking stock.' : 'No ingredients match your search or filter.'}</td></tr>}{visibleItems.map((item) => (
+            <tr className={selectedId === item.id ? 'selected-row' : ''} data-risk={item.risk} key={item.id} onClick={() => setSelectedId(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(item.id); }}>
               <td><div className="table-primary">{item.name}</div><div className="table-secondary">Unit cost {formatLKR(item.costPerUnit)} / {item.unit}</div></td>
-              <td><strong>{item.stock}</strong> <span className="muted">{item.unit}</span></td>
+              <td><input className="stock-quick-input" type="number" min="0" step="any" key={`${item.id}-${item.stock}`} defaultValue={item.stock} title="Type a new stock amount and press Enter" aria-label={`Current stock of ${item.name}`} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = item.stock; event.currentTarget.blur(); } }} onBlur={(event) => commitStock(item, event.target.value)} /> <span className="muted">{item.unit}</span></td>
               <td><div className="table-primary">{item.expiryInDays === 0 ? 'Today' : `${item.expiryInDays} days`}</div><div className="table-secondary">Remaining shelf life</div></td>
               <td>{item.expectedUsage} <span className="muted">{item.unit}</span></td>
               <td><div className="risk-cell"><strong>{item.riskScore}</strong><div className="risk-meter"><span className={riskTone(item.risk)} style={{ width: `${item.riskScore}%` }} /></div><StatusBadge tone={riskTone(item.risk)}>{item.risk}</StatusBadge></div></td>
               <td><StatusBadge tone={item.status.toLowerCase().includes('understock') ? 'blue' : item.risk === 'High' ? 'red' : item.risk === 'Medium' ? 'orange' : 'green'}>{item.status}</StatusBadge></td>
+              <td className="row-actions"><button type="button" className="edit-item" title={`Edit ${item.name}`} aria-label={`Edit ${item.name}`} onClick={(event) => { event.stopPropagation(); setShowForm(false); setWastingId(null); setEditingId(item.id); }} onKeyDown={(event) => event.stopPropagation()}><Pencil size={16} /></button><button type="button" className="waste-item" title={`Record waste for ${item.name}`} aria-label={`Record waste for ${item.name}`} onClick={(event) => { event.stopPropagation(); setShowForm(false); setEditingId(null); setWasteNotice(''); setWastingId(item.id); }} onKeyDown={(event) => event.stopPropagation()}><PackageX size={16} /></button><button type="button" className="delete-item" title={`Delete ${item.name}`} aria-label={`Delete ${item.name}`} onClick={(event) => { event.stopPropagation(); if (window.confirm(`Delete "${item.name}" from the inventory list?`)) onDeleteItem(item.id); }} onKeyDown={(event) => event.stopPropagation()}><Trash2 size={16} /></button></td>
             </tr>
           ))}</tbody>
         </table>
       </div>
     </Panel>
 
-    <div className="two-column-grid">
+    <CookDishPanel items={items} onConsume={onConsume} />
+
+    {selected && <div className="two-column-grid">
       <Panel title={`${selected.name}: risk explanation`} subtitle="Why this item received its current classification.">
         <div className="selected-risk-score"><div className={`big-score ${riskTone(selected.risk)}`}>{selected.riskScore}<small>/100</small></div><div><StatusBadge tone={riskTone(selected.risk)}>{selected.risk} waste risk</StatusBadge><p>Simulated, rule-informed demonstration score — not a trained model output.</p></div></div>
         <div className="factor-list">{selected.factors.map((factor, index) => <div className="factor-item" key={factor}><span>{String(index + 1).padStart(2, '0')}</span>{factor}</div>)}</div>
@@ -105,7 +307,7 @@ function RiskOverview({ onOpenFinancials }) {
           <div className="recommendation-item"><span className="recommendation-icon green"><CheckCircle2 size={17} /></span><div><strong>Apply FEFO rotation</strong><p>Use first-expiring stock first and monitor repeated waste in the historical records.</p></div></div>
         </div>
       </Panel>
-    </div>
+    </div>}
 
     <Panel title="Generated inventory alerts" subtitle={`${alertRows.length} demonstration alerts across the current inventory records.`}>
       <div className="alert-list">
@@ -121,7 +323,7 @@ function RiskOverview({ onOpenFinancials }) {
   </div>;
 }
 
-function FinancialAnalysis({ wasteRecords, setWasteRecords }) {
+function FinancialAnalysis({ wasteRecords, setWasteRecords, items }) {
   const [period, setPeriod] = useState('month');
   const [reductionPercent, setReductionPercent] = useState(20);
   const filtered = useMemo(() => filterRecords(wasteRecords, period), [wasteRecords, period]);
@@ -154,18 +356,18 @@ function FinancialAnalysis({ wasteRecords, setWasteRecords }) {
     return [...grouped.entries()].sort(([dateA], [dateB]) => dateA.localeCompare(dateB)).map(([date, value]) => ({ date, value }));
   }, [filtered]);
 
-  const inventoryRisk = useMemo(() => ingredientCatalog.map((item) => {
+  const inventoryRisk = useMemo(() => items.map((item) => {
     const atRiskQuantity = item.expiryInDays <= 7 ? Math.max(0, item.stock - item.expectedUsageBeforeExpiry) : 0;
     return { ...item, atRiskQuantity, atRiskValue: atRiskQuantity * item.costPerUnit };
-  }).filter((item) => item.atRiskValue > 0).sort((a, b) => b.atRiskValue - a.atRiskValue), []);
+  }).filter((item) => item.atRiskValue > 0).sort((a, b) => b.atRiskValue - a.atRiskValue), [items]);
   const inventoryRiskTotal = sumBy(inventoryRisk, (item) => item.atRiskValue);
 
-  const priorities = useMemo(() => ingredientCatalog.map((item) => {
+  const priorities = useMemo(() => items.map((item) => {
     const recordedLoss = sumBy(filtered.filter((record) => record.itemId === item.id), costFor);
     const atRiskQuantity = item.expiryInDays <= 7 ? Math.max(0, item.stock - item.expectedUsageBeforeExpiry) : 0;
     const atRiskValue = atRiskQuantity * item.costPerUnit;
     return { item, recordedLoss, atRiskValue, rankScore: recordedLoss + atRiskValue };
-  }).filter((entry) => entry.rankScore > 0).sort((a, b) => b.rankScore - a.rankScore).slice(0, 4), [filtered]);
+  }).filter((entry) => entry.rankScore > 0).sort((a, b) => b.rankScore - a.rankScore).slice(0, 4), [filtered, items]);
 
   const updateRecord = (id, key, value) => {
     const num = value === '' ? '' : Math.max(0, Number(value) || 0);
@@ -251,7 +453,13 @@ function FinancialAnalysis({ wasteRecords, setWasteRecords }) {
 
 export default function InventoryRiskPage({ wasteRecords, setWasteRecords, selectedDate }) {
   const [section, setSection] = useState('risk');
-  return <div className="page-stack">
+  const [items, setItems] = useState(loadInventory);
+  const updateItems = (updater) => setItems((previous) => {
+    const next = updater(previous);
+    try { localStorage.setItem(INVENTORY_STORAGE_KEY, JSON.stringify(next)); } catch { /* storage unavailable */ }
+    return next;
+  });
+  return <div className="page-stack inventory-theme">
     <PageHeading
       eyebrow="Component 02 · Detect risk before food is lost"
       title="Inventory & waste risk"
@@ -259,6 +467,14 @@ export default function InventoryRiskPage({ wasteRecords, setWasteRecords, selec
       actions={<div className="section-switch"><button type="button" className={section === 'risk' ? 'active' : ''} onClick={() => setSection('risk')}><ShieldAlert size={15} /> Risk overview</button><button type="button" className={section === 'finance' ? 'active' : ''} onClick={() => setSection('finance')}><CircleDollarSign size={15} /> Cost &amp; savings</button></div>}
     />
     {section === 'risk' && <StockPlannerPanel selectedDate={selectedDate} />}
-    {section === 'risk' ? <RiskOverview onOpenFinancials={() => setSection('finance')} /> : <FinancialAnalysis wasteRecords={wasteRecords} setWasteRecords={setWasteRecords} />}
+    {section === 'risk' ? <RiskOverview onOpenFinancials={() => setSection('finance')} items={items} onAddItem={(item) => updateItems((previous) => [...previous, item])} onUpdateItem={(item) => updateItems((previous) => previous.map((current) => current.id === item.id ? item : current))} onConsume={(deductions) => updateItems((previous) => previous.map((current) => {
+      const used = deductions.find((entry) => entry.id === current.id);
+      return used ? buildInventoryItem({ ...itemToForm(current), stock: Math.max(0, roundQty(current.stock - used.amount)) }, current) : current;
+    }))} onRecordWaste={(item, quantity, category) => {
+      setWasteRecords((records) => [{ id: `W-${Date.now().toString(36).toUpperCase()}`, itemId: item.id, item: item.name, quantity, unit: item.unit, unitCost: item.costPerUnit, category, date: todayISO() }, ...records]);
+      updateItems((previous) => previous.map((current) => current.id === item.id
+        ? buildInventoryItem({ ...itemToForm(current), stock: Math.max(0, roundQty(current.stock - quantity)) }, { ...current, historicalWaste: (current.historicalWaste || 0) + quantity })
+        : current));
+    }} onDeleteItem={(id) => updateItems((previous) => previous.filter((item) => item.id !== id))} /> : <FinancialAnalysis wasteRecords={wasteRecords} setWasteRecords={setWasteRecords} items={items} />}
   </div>;
 }

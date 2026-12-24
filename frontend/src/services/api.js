@@ -92,6 +92,14 @@ export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
 }
 
+export function fetchConsumptionForecast(payload) {
+  return requestJson('/api/forecast/consumption', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+}
+
 export function fetchStockPlan(payload) {
   return requestJson('/api/forecast/stock-plan', {
     method: 'POST',
