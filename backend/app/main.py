@@ -6,19 +6,25 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.routes.auth import router as auth_router
 from app.api.routes.account_access import router as account_access_router
 from app.api.routes.forecast import router as forecast_router
+from app.api.routes.inventory import router as inventory_router
 
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
-    """Create the users table on first start; the database may be unreachable in dev, so do not crash."""
+    """Create the account tables on first start; the database may be unreachable in dev, so do not crash.
+
+    Only the account tables are created here. The Component 02 inventory tables are created
+    by Alembic (``alembic upgrade head``), never by create_all.
+    """
     from sqlalchemy.exc import SQLAlchemyError
 
     from app.db.base import Base
     from app.db.session import engine
-    from app.models import user as _user  # noqa: F401  (registers the table)
+    from app.models.user import GoogleIdentity, User, UserProfile
 
+    account_tables = [User.__table__, UserProfile.__table__, GoogleIdentity.__table__]
     try:
-        Base.metadata.create_all(engine)
+        Base.metadata.create_all(engine, tables=account_tables)
     except SQLAlchemyError:
         pass
     yield
@@ -54,6 +60,7 @@ app.add_middleware(
 app.include_router(auth_router)
 app.include_router(account_access_router)
 app.include_router(forecast_router)
+app.include_router(inventory_router)
 
 
 @app.get("/api/health")

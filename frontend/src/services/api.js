@@ -81,12 +81,29 @@ async function requestJson(path, options = {}) {
     throw new Error(typeof detail === 'string' && detail ? detail : `The backend returned HTTP ${response.status}.`);
   }
 
+  if (response.status === 204) return null;
+
   try {
     return await response.json();
   } catch {
     throw new Error('The backend returned an invalid response.');
   }
 }
+
+const sendJson = (path, method, body) => requestJson(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// Component 02: inventory, waste risk and cost & savings (admin only).
+export const fetchInventory = () => requestJson('/api/inventory/items');
+export const createInventoryItem = (payload) => sendJson('/api/inventory/items', 'POST', payload);
+export const updateInventoryItem = (id, payload) => sendJson(`/api/inventory/items/${id}`, 'PATCH', payload);
+export const removeInventoryItem = (id) => requestJson(`/api/inventory/items/${id}`, { method: 'DELETE' });
+export const addInventoryDelivery = (id, payload) => sendJson(`/api/inventory/items/${id}/deliveries`, 'POST', payload);
+export const correctInventoryBatch = (id, payload) => sendJson(`/api/inventory/batches/${id}`, 'PATCH', payload);
+export const recordInventoryWaste = (payload) => sendJson('/api/inventory/waste', 'POST', payload);
+export const correctWasteRecord = (id, payload) => sendJson(`/api/inventory/waste/${id}`, 'PATCH', payload);
+export const fetchInventoryDishes = () => requestJson('/api/inventory/dishes');
+export const cookInventoryDish = (id, payload) => sendJson(`/api/inventory/dishes/${id}/cook`, 'POST', payload);
+export const fetchCostSavings = (period) => requestJson(`/api/inventory/reports/cost-savings?period=${encodeURIComponent(period)}`);
 
 export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
