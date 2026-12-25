@@ -16,7 +16,8 @@ RECIPES: dict[str, dict[str, float]] = {
     "Egg hoppers": {"Nadu rice": 0.08, "Coconut milk": 0.05, "Egg": 1, "Sugar": 0.005},
     "Egg sandwich": {"Bread": 0.25, "Egg": 1, "Tomato": 0.02, "Cucumber": 0.02},
     "Milk tea": {"Tea": 0.005, "Fresh milk": 0.1, "Sugar": 0.01},
-    "Fruit salad": {"Banana": 0.1, "Papaya": 0.1, "Lime": 0.25},
+    # Lime is in kg, like the trained model. Planning assumption: one lime is about 50 g, so a quarter of a lime is 0.0125 kg.
+    "Fruit salad": {"Banana": 0.1, "Papaya": 0.1, "Lime": 0.0125},
 }
 
 WHOLE_UNITS = {"piece", "loaf_450g"}

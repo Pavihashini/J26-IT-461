@@ -2,7 +2,8 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Info, Loader2, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
-import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, unusedExpiring } from '../data/plannerStock.js';
+import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchaseCosts, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
+import { MARKET_PRICES } from '../data/marketPrices.js';
 
 const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
@@ -18,6 +19,11 @@ const ASK_DELAY = 300;
 const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
 const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
 const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const rupees = (amount) => `Rs. ${Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 0 })}`;
+// From Rs. 100 up the price per unit has no decimals, below that two decimals.
+const unitPrice = (price) => `Rs. ${Number(price).toLocaleString('en-LK', Number(price) >= 100 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+const perUnit = (unit) => (unit === 'loaf_450g' ? 'loaf' : isPiece(unit) ? 'piece' : unit);
+const priceSource = { own: 'your last price', published: 'guide price', estimate: 'estimated price' };
 const itemStockText = (item) => `${stockNumber(item.stock)} ${item.unit === 'unit' ? 'pcs' : item.unit}`;
 
 const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -94,6 +100,8 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     Object.entries(typed).forEach(([name, value]) => { own[name] = Number(value) || 0; });
     return expiringStock(options.ingredients, inventoryItems, selectedDate, own);
   }, [options, inventoryItems, selectedDate, typed]);
+  // Price per planner unit: your last purchase price, else the guide price. Saved with the plan so the costs match it.
+  const prices = useMemo(() => (options ? purchasePrices(options.ingredients, inventoryItems ?? [], MARKET_PRICES) : {}), [options, inventoryItems]);
   const stockPayload = useMemo(() => {
     const payload = {};
     Object.entries(stock).forEach(([name, value]) => {
@@ -136,7 +144,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     setLoading(true);
     setError('');
     const key = currentKey;
-    const used = { expiring, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
+    const used = { expiring, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
       const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, stock: stockPayload };
       if (weather) body.weather = weather;
@@ -281,6 +289,9 @@ function BuyView({ planner }) {
     .map((item) => ({ ...item, label: friendlyName(item.ingredient) }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const shown = showAllBuy ? rows : rows.slice(0, BUY_STEP);
+  const money = purchaseCosts(result.purchases, result.prices || {});
+  const allShown = rows.length <= BUY_STEP || showAllBuy;
+  const parts = [money.own > 0 && `${rupees(money.own)} from your own prices`, money.guide > 0 && `${rupees(money.guide)} from guide prices`].filter(Boolean).join(', ');
   const when = result.date === isoDaysFromNow(0) ? 'today' : result.date === isoDaysFromNow(1) ? 'tomorrow' : dateText(result.date);
   const people = Number(result.customers).toLocaleString('en-LK');
   const used = [`${people} ${result.customers === 1 ? 'customer' : 'customers'}`, result.weather && result.weather.toLowerCase(), result.holiday ? 'holiday or festival' : 'normal day'].filter(Boolean).join(', ');
@@ -293,23 +304,35 @@ function BuyView({ planner }) {
       <span className="iv-pill is-low">Random Forest model</span>
     </div>
     <p className="iv-plan-sub">Predicted for {result.restaurant}: {used}.</p>
+    {rows.length > 0 && <div className="iv-ml-total">
+      <div className="iv-ml-total-main"><strong>Total to spend</strong>{money.total > 0 || money.unpriced < rows.length ? <b>about {rupees(money.total)}</b> : <b className="iv-ml-none">No prices</b>}</div>
+      {parts && <p>{parts}.</p>}
+      {money.unpriced > 0 && <p>{money.unpriced === 1 ? '1 item has no price and is not in this total.' : `${money.unpriced} items have no price and are not in this total.`}</p>}
+    </div>}
     {rows.length === 0 ? <p className="iv-plan-none">You have enough of everything the model expects you to need.</p> : <ul className="iv-ml-list">
       {shown.map((item) => {
         const unit = (amount) => unitWord(item.unit, amount);
         const need = item.in_stock + item.to_purchase;
+        const priced = money.costs[item.ingredient];
         return <li key={item.ingredient}>
           <div>
             <strong>{item.label}</strong>
             <span>Need about {quantity(need)} {unit(need)}, have {item.in_stock > 0 ? `${quantity(item.in_stock)} ${unit(item.in_stock)}` : 'none'}</span>
+            {priced && <span className="iv-ml-price">{unitPrice(priced.price)} per {perUnit(item.unit)}, {priceSource[priced.source]}</span>}
           </div>
-          <b>Buy {quantity(item.to_purchase)} {unit(item.to_purchase)}</b>
+          <div className="iv-ml-right">
+            <b>Buy {quantity(item.to_purchase)} {unit(item.to_purchase)}</b>
+            {priced ? <b className="iv-ml-cost">{rupees(priced.cost)}</b> : <b className="iv-ml-cost is-none">No price</b>}
+          </div>
         </li>;
       })}
+      {allShown && (money.total > 0 || money.unpriced < rows.length) && <li className="iv-ml-sum"><div><strong>Total</strong></div><div className="iv-ml-right"><b className="iv-ml-cost">{rupees(money.total)}</b></div></li>}
     </ul>}
     {rows.length > BUY_STEP && <button type="button" className="iv-btn is-outline iv-risk-more" aria-expanded={showAllBuy} onClick={toggleAllBuy}>{showAllBuy ? 'See fewer' : `See all ${rows.length}`}</button>}
     <div className="iv-sure">
       <strong>How sure is this?</strong>
       <p>The model was tested on simulated data{score}. Real results can be different.</p>
+      <p>Costs use your last purchase price when there is one, and guide prices from October 2026 for the rest. Ask your supplier for the real price.</p>
       {result.autoCustomers && <p>The customer number comes from a Ridge Regression model.{customerPercent !== null ? ` On test days it was wrong by about ${customerPercent}% on average, using simulated data.` : ' It was tested on simulated data.'}</p>}
     </div>
   </>;

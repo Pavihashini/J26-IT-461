@@ -412,6 +412,19 @@ body:has(.iv-shell) { background: #fff; }
 
 .iv-plan-switch { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
 .iv-ml-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.iv-ml-total { margin-top: 16px; padding: 16px 18px; border-radius: 14px; background: var(--iv-grey); }
+.iv-ml-total-main { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 14px; }
+.iv-ml-total-main strong { font-size: 17px; font-weight: 700; }
+.iv-ml-total-main b { font: 700 27px / 1.2 var(--iv-display); overflow-wrap: anywhere; }
+.iv-ml-total-main .iv-ml-none { font-size: 19px; color: var(--iv-muted); }
+.iv-ml-total p { margin-top: 6px; font-size: 14.5px; line-height: 1.45; color: var(--iv-muted); }
+.iv-ml-list .iv-ml-price { margin-top: 3px; font-size: 13.5px; }
+.iv-ml-right { flex: 0 0 auto; display: flex; flex-direction: column; align-items: flex-end; gap: 2px; text-align: right; }
+.iv-ml-list .iv-ml-cost { display: block; font-size: 16px; font-weight: 700; color: var(--iv-ink); }
+.iv-ml-list .iv-ml-cost.is-none { font-weight: 600; color: var(--iv-muted); }
+.iv-ml-list .iv-ml-sum { border-top: 2px solid var(--iv-ink); }
+.iv-ml-list .iv-ml-sum strong { font-size: 18px; }
+.iv-ml-list .iv-ml-sum .iv-ml-cost { font-size: 18px; }
 .iv-ml-list { margin-top: 14px; }
 .iv-ml-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--iv-line); }
 .iv-ml-list li > div { min-width: 0; }

@@ -21,6 +21,8 @@ class ConsumptionForecastTest(unittest.TestCase):
         body = self.client.get("/api/forecast/options").json()
         self.assertIn("Kandy Hill Foods", body["restaurants"])
         self.assertEqual(len(body["ingredients"]), 32)
+        units = {row["name"]: row["unit"] for row in body["ingredients"]}
+        self.assertEqual(units["Lime"], "kg")
 
     def test_consumption_forecast_returns_one_row_per_ingredient(self) -> None:
         response = self.client.post(
@@ -53,7 +55,7 @@ class ConsumptionForecastTest(unittest.TestCase):
                 "restaurant_name": "Kandy Hill Foods",
                 "forecast_date": "2026-10-20",
                 "estimated_customers": 200,
-                "stock": {"Banana": 1, "Papaya": 1, "Lime": 5},
+                "stock": {"Banana": 1, "Papaya": 1, "Lime": 0.25},
             },
         )
         self.assertEqual(response.status_code, 200)
@@ -64,7 +66,7 @@ class ConsumptionForecastTest(unittest.TestCase):
         self.assertTrue(all(row["to_purchase"] > 0 for row in body["purchases"]))
 
     def test_every_dish_lists_the_ingredients_it_uses(self) -> None:
-        stock = {"Banana": 1, "Papaya": 1, "Lime": 5}
+        stock = {"Banana": 1, "Papaya": 1, "Lime": 0.25}
         response = self.client.post(
             "/api/forecast/stock-plan",
             json={"restaurant_name": "Kandy Hill Foods", "forecast_date": "2026-10-20", "estimated_customers": 200, "stock": stock},

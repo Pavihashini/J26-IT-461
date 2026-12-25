@@ -57,10 +57,9 @@ function collect(ingredients, items) {
     const row = rows.get(target.name);
     row.items.push(item.name);
     (item.batches || []).forEach((batch) => {
-      const quantity = Number(batch.quantity_remaining) * factor;
-      if (!(quantity > 0)) return;
       const cost = Number(batch.purchase_cost_per_unit) / factor;
-      row.batches.push({ quantity, expired: Boolean(batch.expired), expiry: batch.expiry_date, cost: Number.isFinite(cost) ? cost : 0 });
+      // Batches that are used up stay in the list (quantity 0): their price still tells the last purchase price.
+      row.batches.push({ quantity: Math.max(0, Number(batch.quantity_remaining) * factor) || 0, expired: Boolean(batch.expired), expiry: batch.expiry_date, received: batch.received_date, id: Number(batch.id) || 0, cost: Number.isFinite(cost) ? Math.round(cost * 1e6) / 1e6 : 0 });
     });
   });
   return { rows, unmatched };
@@ -83,7 +82,7 @@ export function plannerStock(ingredients, items, date) {
     let usable = 0;
     let expired = 0;
     let early = 0;
-    row.batches.forEach((batch) => {
+    row.batches.filter((batch) => batch.quantity > 0).forEach((batch) => {
       if (batch.expired) expired += batch.quantity;
       else if (date && batch.expiry < date) early += batch.quantity;
       else usable += batch.quantity;
@@ -109,7 +108,7 @@ export function expiringStock(ingredients, items, date, typed = {}) {
     let left = typed[name] === undefined ? Infinity : Math.max(0, Number(typed[name]) || 0);
     const lots = [];
     row.batches
-      .filter((batch) => !batch.expired && batch.expiry >= date)
+      .filter((batch) => batch.quantity > 0 && !batch.expired && batch.expiry >= date)
       .sort((a, b) => a.expiry.localeCompare(b.expiry))
       .forEach((batch) => {
         const take = Math.min(batch.quantity, left);
@@ -184,3 +183,49 @@ export function unusedExpiring(dishes, expiring) {
 
 // A short text of the expiring stock, used to notice that it changed after a plan was made.
 export const expiringDigest = (expiring) => JSON.stringify(Object.keys(expiring).sort().map((name) => [name, expiring[name].soonest, Math.round(expiring[name].amount * 1000) / 1000, Math.round(expiring[name].cost * 100) / 100]));
+
+/**
+ * The price per planner unit for each planner ingredient, and where it comes from.
+ *  1. Your own price: purchase_cost_per_unit of the newest delivery (latest received_date, then the highest id) of the
+ *     matching inventory items, if it is above 0, converted to the planner unit.
+ *  2. Otherwise the guide price, only if its unit is the planner's unit.
+ *  3. Otherwise no price (the ingredient is left out of the result).
+ * @param guide guide prices by planner ingredient name { price, unit, kind: 'published' | 'estimate' }
+ * @returns by planner ingredient name { price, source: 'own' | 'published' | 'estimate' }
+ */
+export function purchasePrices(ingredients, items, guide) {
+  const { rows } = collect(ingredients, items);
+  const prices = {};
+  ingredients.forEach((ingredient) => {
+    const newest = (rows.get(ingredient.name)?.batches ?? [])
+      .filter((batch) => batch.cost > 0)
+      .sort((a, b) => String(b.received ?? '').localeCompare(String(a.received ?? '')) || b.id - a.id)[0];
+    const listed = guide?.[ingredient.name];
+    if (newest) prices[ingredient.name] = { price: newest.cost, source: 'own' };
+    else if (listed && listed.unit === ingredient.unit && listed.price > 0) prices[ingredient.name] = { price: listed.price, source: listed.kind };
+  });
+  return prices;
+}
+
+/**
+ * The cost of what to buy. Each item costs to_purchase x price, rounded to a whole rupee. The total is the sum of those
+ * rounded costs for every item that has a price, so the rows always add up. An item without a price is never counted as 0.
+ * @param purchases [{ ingredient, to_purchase }]
+ * @returns { costs: { [ingredient]: { price, source, cost } }, total, own, guide, unpriced }
+ *   own and guide are the parts of the total that come from your own prices and from guide prices (published or estimate).
+ */
+export function purchaseCosts(purchases, prices) {
+  const costs = {};
+  let own = 0;
+  let guide = 0;
+  let unpriced = 0;
+  purchases.forEach((item) => {
+    const found = prices[item.ingredient];
+    if (!found) { unpriced += 1; return; }
+    const cost = Math.round(Number(item.to_purchase) * found.price);
+    costs[item.ingredient] = { ...found, cost };
+    if (found.source === 'own') own += cost;
+    else guide += cost;
+  });
+  return { costs, total: own + guide, own, guide, unpriced };
+}
