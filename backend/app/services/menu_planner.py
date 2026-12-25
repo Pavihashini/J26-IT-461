@@ -48,5 +48,6 @@ def dish_availability(stock: dict[str, float], units: dict[str, str]) -> list[di
             "max_portions": portions,
             "missing": missing,
             "to_buy": [item for item in to_buy if item["quantity"] > 0],
+            "uses": [{"ingredient": name, "quantity_per_portion": amount} for name, amount in recipe.items()],
         })
     return sorted(results, key=lambda item: (-item["max_portions"], len(item["to_buy"]), item["dish"]))

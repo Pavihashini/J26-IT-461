@@ -4,6 +4,7 @@ from fastapi.testclient import TestClient
 
 from app.api.deps import require_admin
 from app.main import app
+from app.services import menu_planner
 
 
 class ConsumptionForecastTest(unittest.TestCase):
@@ -61,6 +62,19 @@ class ConsumptionForecastTest(unittest.TestCase):
         self.assertEqual(dishes["Fruit salad"]["max_portions"], 10)
         self.assertEqual(dishes["Milk tea"]["max_portions"], 0)
         self.assertTrue(all(row["to_purchase"] > 0 for row in body["purchases"]))
+
+    def test_every_dish_lists_the_ingredients_it_uses(self) -> None:
+        stock = {"Banana": 1, "Papaya": 1, "Lime": 5}
+        response = self.client.post(
+            "/api/forecast/stock-plan",
+            json={"restaurant_name": "Kandy Hill Foods", "forecast_date": "2026-10-20", "estimated_customers": 200, "stock": stock},
+        )
+        self.assertEqual(response.status_code, 200)
+        dishes = response.json()["dishes"]
+        # The dish order and the other numbers stay as they were.
+        self.assertEqual([row["dish"] for row in dishes], [row["dish"] for row in menu_planner.dish_availability(stock, {})])
+        for row in dishes:
+            self.assertEqual({use["ingredient"]: use["quantity_per_portion"] for use in row["uses"]}, menu_planner.RECIPES[row["dish"]])
 
 
 if __name__ == "__main__":

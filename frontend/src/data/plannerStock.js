@@ -1,10 +1,13 @@
-// Works out how much of each planner ingredient the inventory can still supply on the planned day.
-// It only reads the inventory items it is given. Nothing here changes any stock.
+// Works out how much of each planner ingredient the inventory can still supply on the planned day,
+// and which of that stock expires soon. It only reads the inventory items it is given. Nothing here changes any stock.
 
 const normal = (text) => String(text ?? '').toLowerCase().replace(/\s+/g, ' ').trim();
 
 // The name on screen: "Red dhal / parippu" -> "Red dhal", "Fish (mixed, planning proxy)" -> "Fish".
 export const friendlyName = (name) => String(name).split(' / ')[0].replace(/\s*\([^)]*\)/g, '').trim() || String(name);
+
+// Stock that expires on the planned day or up to this many days after it counts as "expiring soon".
+export const EXPIRING_SOON_DAYS = 3;
 
 // Inventory name = planner name. Only these are accepted besides an identical name; nothing else is guessed.
 const ALIASES = new Map([
@@ -29,6 +32,40 @@ const wholeUnits = (unit) => unit === 'piece' || unit === 'loaf_450g';
 const roundDown = (value, unit) => (wholeUnits(unit) ? Math.floor(value + 1e-9) : Math.floor(value * 1000 + 1e-9) / 1000);
 const roundNear = (value, unit) => (wholeUnits(unit) ? Math.round(value) : Math.round(value * 1000) / 1000);
 
+const addDays = (iso, days) => {
+  const day = new Date(`${iso}T00:00:00Z`);
+  day.setUTCDate(day.getUTCDate() + days);
+  return day.toISOString().slice(0, 10);
+};
+
+// Name matching, unit conversion and batch reading, shared by the usable stock and the expiring stock below.
+// Every batch is turned into planner units, with its own cost per planner unit.
+function collect(ingredients, items) {
+  const byName = new Map();
+  ingredients.forEach((ingredient) => {
+    [normal(ingredient.name), normal(friendlyName(ingredient.name))].forEach((key) => { if (!byName.has(key)) byName.set(key, ingredient); });
+  });
+
+  const rows = new Map();
+  const unmatched = [];
+  (items || []).forEach((item) => {
+    const key = normal(item.name);
+    const target = byName.get(key) ?? (ALIASES.has(key) ? byName.get(ALIASES.get(key)) : undefined);
+    const factor = target ? factorFor(item.unit, target.unit) : undefined;
+    if (!target || factor === undefined) { unmatched.push(item); return; }
+    if (!rows.has(target.name)) rows.set(target.name, { unit: target.unit, items: [], batches: [] });
+    const row = rows.get(target.name);
+    row.items.push(item.name);
+    (item.batches || []).forEach((batch) => {
+      const quantity = Number(batch.quantity_remaining) * factor;
+      if (!(quantity > 0)) return;
+      const cost = Number(batch.purchase_cost_per_unit) / factor;
+      row.batches.push({ quantity, expired: Boolean(batch.expired), expiry: batch.expiry_date, cost: Number.isFinite(cost) ? cost : 0 });
+    });
+  });
+  return { rows, unmatched };
+}
+
 /**
  * @param ingredients planner ingredients: [{ name, unit }]
  * @param items       inventory items (overview.items), each with name, unit and batches
@@ -40,33 +77,110 @@ const roundNear = (value, unit) => (wholeUnits(unit) ? Math.round(value) : Math.
  *   unmatched: inventory items that matched no planner ingredient, or could not be converted to its unit.
  */
 export function plannerStock(ingredients, items, date) {
-  const byName = new Map();
-  ingredients.forEach((ingredient) => {
-    [normal(ingredient.name), normal(friendlyName(ingredient.name))].forEach((key) => { if (!byName.has(key)) byName.set(key, ingredient); });
-  });
-
-  const totals = new Map();
-  const unmatched = [];
-  (items || []).forEach((item) => {
-    const key = normal(item.name);
-    const target = byName.get(key) ?? (ALIASES.has(key) ? byName.get(ALIASES.get(key)) : undefined);
-    const factor = target ? factorFor(item.unit, target.unit) : undefined;
-    if (!target || factor === undefined) { unmatched.push(item); return; }
-    if (!totals.has(target.name)) totals.set(target.name, { unit: target.unit, usable: 0, expired: 0, early: 0, items: [] });
-    const row = totals.get(target.name);
-    row.items.push(item.name);
-    (item.batches || []).forEach((batch) => {
-      const quantity = Number(batch.quantity_remaining) * factor;
-      if (!(quantity > 0)) return;
-      if (batch.expired) row.expired += quantity;
-      else if (date && batch.expiry_date < date) row.early += quantity;
-      else row.usable += quantity;
-    });
-  });
-
+  const { rows, unmatched } = collect(ingredients, items);
   const amounts = {};
-  totals.forEach((row, name) => {
-    amounts[name] = { amount: roundDown(row.usable, row.unit), expired: roundNear(row.expired, row.unit), early: roundNear(row.early, row.unit), unit: row.unit, items: row.items };
+  rows.forEach((row, name) => {
+    let usable = 0;
+    let expired = 0;
+    let early = 0;
+    row.batches.forEach((batch) => {
+      if (batch.expired) expired += batch.quantity;
+      else if (date && batch.expiry < date) early += batch.quantity;
+      else usable += batch.quantity;
+    });
+    amounts[name] = { amount: roundDown(usable, row.unit), expired: roundNear(expired, row.unit), early: roundNear(early, row.unit), unit: row.unit, items: row.items };
   });
-  return { amounts, unmatched, matchedCount: totals.size };
+  return { amounts, unmatched, matchedCount: rows.size };
 }
+
+/**
+ * Stock that can be used on the planned day and expires from that day up to EXPIRING_SOON_DAYS later.
+ * typed: amounts the user typed, by planner ingredient name. For those, the stock that expires first is assumed
+ * to be used first and never more than the typed amount is counted. Ingredients without a typed amount count all their stock.
+ * @returns by planner ingredient name { unit, soonest, amount, cost, lots: [{ expiry, amount, cost }] }, only where something expires soon.
+ *   cost uses each batch's own purchase cost per unit.
+ */
+export function expiringStock(ingredients, items, date, typed = {}) {
+  if (!date) return {};
+  const last = addDays(date, EXPIRING_SOON_DAYS);
+  const { rows } = collect(ingredients, items);
+  const result = {};
+  rows.forEach((row, name) => {
+    let left = typed[name] === undefined ? Infinity : Math.max(0, Number(typed[name]) || 0);
+    const lots = [];
+    row.batches
+      .filter((batch) => !batch.expired && batch.expiry >= date)
+      .sort((a, b) => a.expiry.localeCompare(b.expiry))
+      .forEach((batch) => {
+        const take = Math.min(batch.quantity, left);
+        left -= take;
+        if (take > 1e-9 && batch.expiry <= last) lots.push({ expiry: batch.expiry, amount: take, cost: take * batch.cost });
+      });
+    if (lots.length === 0) return;
+    result[name] = { unit: row.unit, soonest: lots[0].expiry, amount: lots.reduce((sum, lot) => sum + lot.amount, 0), cost: lots.reduce((sum, lot) => sum + lot.cost, 0), lots };
+  });
+  return result;
+}
+
+// Cost of the first `amount` of the expiring stock, soonest lots first.
+function costOf(lots, amount) {
+  let left = amount;
+  let cost = 0;
+  lots.forEach((lot) => {
+    const take = Math.min(lot.amount, left);
+    if (take > 0) { cost += (take / lot.amount) * lot.cost; left -= take; }
+  });
+  return cost;
+}
+
+/**
+ * Splits the dishes that can be cooked (max_portions > 0) into those that use expiring stock and the others.
+ * first: [{ dish, soon: [{ ingredient, unit, expiry, amount, cost }], expiry, cost }] ordered by the soonest expiry,
+ *        then the higher cost of the expiring stock the dish can use, then more portions, then the name.
+ * rest:  the other dishes, most portions first.
+ * "soon" lists the expiring ingredients of the dish, soonest first. The amount a dish can use is the smaller of
+ * (max_portions x quantity_per_portion) and the amount expiring soon.
+ */
+export function dishesByExpiry(dishes, expiring) {
+  const first = [];
+  const rest = [];
+  dishes.filter((dish) => dish.max_portions > 0).forEach((dish) => {
+    const soon = (dish.uses || []).map((use) => {
+      const info = expiring[use.ingredient];
+      if (!info) return null;
+      const amount = Math.min(dish.max_portions * use.quantity_per_portion, info.amount);
+      return amount > 0 ? { ingredient: use.ingredient, unit: info.unit, expiry: info.soonest, amount, cost: costOf(info.lots, amount) } : null;
+    }).filter(Boolean).sort((a, b) => a.expiry.localeCompare(b.expiry) || b.cost - a.cost);
+    if (soon.length > 0) first.push({ dish, soon, expiry: soon[0].expiry, cost: soon.reduce((sum, entry) => sum + entry.cost, 0) });
+    else rest.push(dish);
+  });
+  first.sort((a, b) => a.expiry.localeCompare(b.expiry) || b.cost - a.cost || b.dish.max_portions - a.dish.max_portions || a.dish.dish.localeCompare(b.dish.dish));
+  rest.sort((a, b) => b.max_portions - a.max_portions);
+  return { first, rest };
+}
+
+// Dishes that cannot be cooked yet: those that would use expiring stock come first, soonest first. The others keep their order.
+export function blockedByExpiry(dishes, expiring) {
+  const withSoon = [];
+  const others = [];
+  dishes.filter((dish) => dish.max_portions === 0).forEach((dish) => {
+    const soon = (dish.uses || []).filter((use) => expiring[use.ingredient]).map((use) => ({ ingredient: use.ingredient, expiry: expiring[use.ingredient].soonest })).sort((a, b) => a.expiry.localeCompare(b.expiry));
+    if (soon.length > 0) withSoon.push({ dish, soon });
+    else others.push({ dish, soon });
+  });
+  withSoon.sort((a, b) => a.soon[0].expiry.localeCompare(b.soon[0].expiry));
+  return [...withSoon, ...others];
+}
+
+// Expiring stock that no dish on the "can cook" list uses. Soonest first, then the higher cost.
+export function unusedExpiring(dishes, expiring) {
+  const used = new Set();
+  dishes.filter((dish) => dish.max_portions > 0).forEach((dish) => (dish.uses || []).forEach((use) => used.add(use.ingredient)));
+  return Object.entries(expiring)
+    .filter(([name]) => !used.has(name))
+    .map(([name, info]) => ({ ingredient: name, ...info }))
+    .sort((a, b) => a.soonest.localeCompare(b.soonest) || b.cost - a.cost || a.ingredient.localeCompare(b.ingredient));
+}
+
+// A short text of the expiring stock, used to notice that it changed after a plan was made.
+export const expiringDigest = (expiring) => JSON.stringify(Object.keys(expiring).sort().map((name) => [name, expiring[name].soonest, Math.round(expiring[name].amount * 1000) / 1000, Math.round(expiring[name].cost * 100) / 100]));

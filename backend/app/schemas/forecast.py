@@ -69,11 +69,17 @@ class DishPurchase(BaseModel):
     quantity: float
 
 
+class DishUse(BaseModel):
+    ingredient: str
+    quantity_per_portion: float
+
+
 class DishAvailability(BaseModel):
     dish: str
     max_portions: int
     missing: list[str]
     to_buy: list[DishPurchase]
+    uses: list[DishUse] = []
 
 
 class StockPlanResponse(BaseModel):

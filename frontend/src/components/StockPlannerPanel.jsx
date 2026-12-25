@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Info, Loader2, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
-import { friendlyName, plannerStock } from '../data/plannerStock.js';
+import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, unusedExpiring } from '../data/plannerStock.js';
 
 const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
@@ -17,6 +17,7 @@ const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ASK_DELAY = 300;
 const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
 const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
+const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
 const itemStockText = (item) => `${stockNumber(item.stock)} ${item.unit === 'unit' ? 'pcs' : item.unit}`;
 
 const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -86,6 +87,13 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     if (fromStock) Object.entries(fromStock.amounts).forEach(([name, info]) => { amounts[name] = String(info.amount); });
     return { ...amounts, ...typed };
   }, [fromStock, typed]);
+  // Stock that expires soon (read only). Amounts the user typed limit it, because the stock that expires first is used first.
+  const expiring = useMemo(() => {
+    if (!options || !inventoryItems || !ISO_DATE.test(selectedDate || '')) return {};
+    const own = {};
+    Object.entries(typed).forEach(([name, value]) => { own[name] = Number(value) || 0; });
+    return expiringStock(options.ingredients, inventoryItems, selectedDate, own);
+  }, [options, inventoryItems, selectedDate, typed]);
   const stockPayload = useMemo(() => {
     const payload = {};
     Object.entries(stock).forEach(([name, value]) => {
@@ -118,8 +126,8 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     }, ASK_DELAY);
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, options, restaurant, selectedDate, weather, isHoliday, validDate]);
-  const keyOf = (payloadStock, name, holiday, people, sky) => JSON.stringify({ restaurant: name, holiday, people, sky, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
-  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather);
+  const keyOf = (payloadStock, name, holiday, people, sky, soon) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
+  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring));
   const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
 
   const update = async () => {
@@ -128,7 +136,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     setLoading(true);
     setError('');
     const key = currentKey;
-    const used = { restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
+    const used = { expiring, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
       const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, stock: stockPayload };
       if (weather) body.weather = weather;
@@ -199,29 +207,69 @@ function CustomersNote({ planner }) {
 }
 
 /* ------------------------------------------------------------------ card */
+const nextDay = (iso) => { const day = new Date(`${iso}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1); return day.toISOString().slice(0, 10); };
+// The planned day and the day after are red, later days are dark yellow.
+const expiryTone = (iso, planned) => (iso === planned || iso === nextDay(planned) ? 'is-red' : 'is-amber');
+
+function Expires({ iso, planned }) {
+  return <b className={`iv-exp ${expiryTone(iso, planned)}`}>{shortDate(iso)}</b>;
+}
+
+function CanRow({ dish, top, soon, planned }) {
+  const shown = soon ? soon.slice(0, 2) : [];
+  return <li className="iv-can-row">
+    <div className="iv-can-name">
+      <strong>{dish.dish}</strong>
+      {shown.map((entry) => <small key={entry.ingredient} className="iv-can-soon">{friendlyName(entry.ingredient)} expires <Expires iso={entry.expiry} planned={planned} />, uses up to {stockText(entry.amount, entry.unit)}</small>)}
+      {soon && soon.length > 2 && <small className="iv-can-soon">and {soon.length - 2} more</small>}
+    </div>
+    <span className="iv-can-bar" aria-hidden="true"><i style={{ width: `${top > 0 ? Math.max(4, (dish.max_portions / top) * 100) : 0}%` }} /></span>
+    <span className="iv-can-num">{dish.max_portions}<span className="iv-sr"> portions</span></span>
+  </li>;
+}
+
 function CookView({ planner }) {
   const { result } = planner;
-  const cookable = result.dishes.filter((dish) => dish.max_portions > 0).sort((a, b) => b.max_portions - a.max_portions);
-  const blocked = result.dishes.filter((dish) => dish.max_portions === 0);
-  const top = cookable.reduce((max, dish) => Math.max(max, dish.max_portions), 0);
+  const expiring = result.expiring || {};
+  const { first, rest } = dishesByExpiry(result.dishes, expiring);
+  const cookableCount = first.length + rest.length;
+  const blocked = blockedByExpiry(result.dishes, expiring);
+  const left = unusedExpiring(result.dishes, expiring);
+  const top = [...first.map((entry) => entry.dish), ...rest].reduce((max, dish) => Math.max(max, dish.max_portions), 0);
   const unitByIngredient = Object.fromEntries(planner.options.ingredients.map((item) => [item.name, item.unit]));
+  const planned = result.date;
   return <>
-    <h2 className="iv-plan-h">You can cook</h2>
-    <p className="iv-plan-sub">Most portions first.</p>
-    {cookable.length === 0 ? <p className="iv-plan-none">Your stock is not enough for one portion of any dish.</p> : <ul className="iv-can-list">
-      {cookable.map((dish) => <li key={dish.dish} className="iv-can-row">
-        <strong>{dish.dish}</strong>
-        <span className="iv-can-bar" aria-hidden="true"><i style={{ width: `${top > 0 ? Math.max(4, (dish.max_portions / top) * 100) : 0}%` }} /></span>
-        <span className="iv-can-num">{dish.max_portions}<span className="iv-sr"> portions</span></span>
-      </li>)}
-    </ul>}
+    {first.length > 0 ? <>
+      <h2 className="iv-plan-h">Cook these first</h2>
+      <p className="iv-plan-sub">They use stock that expires soon.</p>
+      <ul className="iv-can-list">{first.map((entry) => <CanRow key={entry.dish.dish} dish={entry.dish} top={top} soon={entry.soon} planned={planned} />)}</ul>
+      {rest.length > 0 && <>
+        <h2 className="iv-plan-h iv-plan-h2">You can also cook</h2>
+        <p className="iv-plan-sub">Most portions first.</p>
+        <ul className="iv-can-list">{rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}</ul>
+      </>}
+      <p className="iv-can-share">Dishes share the same stock, so you may not be able to cook all of them.</p>
+    </> : <>
+      <h2 className="iv-plan-h">You can cook</h2>
+      <p className="iv-plan-sub">Most portions first.</p>
+      {cookableCount === 0 ? <p className="iv-plan-none">Your stock is not enough for one portion of any dish.</p> : <ul className="iv-can-list">
+        {rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}
+      </ul>}
+    </>}
     {blocked.length > 0 && <section className="iv-buy">
       <h3>Buy to add these</h3>
       <p>Amounts cover 10 portions of each dish.</p>
-      <ul>{blocked.map((dish) => <li key={dish.dish}>
+      <ul>{blocked.map(({ dish, soon }) => <li key={dish.dish}>
         <strong>{dish.dish}</strong>
         <span>{dish.to_buy.map((item) => buyText(item.ingredient, item.quantity, unitByIngredient[item.ingredient])).join(', ')}</span>
+        {soon.length > 0 && <span className="iv-buy-soon">Uses {soon.slice(0, 2).map((entry, index) => <React.Fragment key={entry.ingredient}>{index > 0 && '; '}{friendlyName(entry.ingredient)}, expires <Expires iso={entry.expiry} planned={planned} /></React.Fragment>)}{soon.length > 2 ? ` and ${soon.length - 2} more` : ''}</span>}
       </li>)}</ul>
+    </section>}
+    {left.length > 0 && <section className="iv-also">
+      <h3>Also expiring soon</h3>
+      <ul>{left.slice(0, 5).map((entry) => <li key={entry.ingredient}>{friendlyName(entry.ingredient)} {stockText(entry.amount, entry.unit)}, expires <Expires iso={entry.soonest} planned={planned} /></li>)}</ul>
+      {left.length > 5 && <p>and {left.length - 5} more</p>}
+      <p className="iv-also-note">No dish here uses it yet.</p>
     </section>}
   </>;
 }
