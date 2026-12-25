@@ -1208,7 +1208,7 @@ export default function InventoryRiskPage({ selectedDate, setSelectedDate, user,
   const costHeroOn = tab === 'cost';
   const heroOverridden = cookHeroOn || planHeroOn || costHeroOn;
   const cost = useCostReport(version, visited.current.has('cost'));
-  const planner = usePlanner(selectedDate, visited.current.has('plan'), setSelectedDate);
+  const planner = usePlanner(selectedDate, visited.current.has('plan'), setSelectedDate, { items: overview?.items ?? null, error: loadError });
   const runPlan = async () => {
     const ok = await planner.update();
     if (ok && !isWide) {

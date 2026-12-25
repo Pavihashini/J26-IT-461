@@ -325,9 +325,22 @@ body:has(.iv-shell) { background: #fff; }
 .iv-plan-head h2 { font: 700 24px / 1.25 var(--iv-display); }
 .iv-plan-head p { margin-top: 2px; font-size: 16px; color: var(--iv-muted); }
 .iv-plan-head .iv-tools { gap: 16px; }
-.iv-plan-head .iv-link { font-size: 14.5px; white-space: nowrap; }
 .iv-plan-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 28px; }
 .iv-plan-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; padding: 12px 0; border-bottom: 1px solid var(--iv-line); }
+.iv-plan-name { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.iv-plan-from { font-size: 13px; line-height: 1.35; color: var(--iv-muted); overflow-wrap: anywhere; }
+.iv-plan-head .iv-tools { flex-wrap: wrap; }
+.iv-plan-links { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 16px; min-width: 0; }
+.iv-plan-links .iv-link { font-size: 14.5px; white-space: nowrap; }
+.iv-plan-stocknote { margin: -6px 0 14px; font-size: 14.5px; color: var(--iv-red); }
+.iv-plan-summary { margin-top: 18px; font-size: 14px; line-height: 1.5; color: var(--iv-muted); }
+.iv-plan-summary .iv-link { font-size: 14px; margin-left: 6px; }
+.iv-plan-unused { margin-top: 10px; padding: 14px 16px; border: 1px solid var(--iv-line); border-radius: 12px; background: var(--iv-grey); }
+.iv-plan-unused ul { margin: 8px 0; list-style: none; }
+.iv-plan-unused li { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0; border-bottom: 1px solid var(--iv-line); color: var(--iv-ink); }
+.iv-plan-unused li:last-child { border-bottom: 0; }
+.iv-plan-unused li span { min-width: 0; overflow-wrap: anywhere; }
+.iv-plan-unused li b { flex: none; font-weight: 600; }
 .iv-plan-row label { min-width: 0; font-size: 17px; font-weight: 500; line-height: 1.3; color: var(--iv-muted); overflow-wrap: anywhere; cursor: pointer; }
 .iv-plan-row.has-value label { font-weight: 700; color: var(--iv-ink); }
 .iv-unit-field { position: relative; display: block; flex: 0 0 104px; width: 104px; }

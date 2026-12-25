@@ -2,11 +2,11 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Info, Loader2, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
+import { friendlyName, plannerStock } from '../data/plannerStock.js';
 
 const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
 // Friendly names and units are for the screen only; the API always gets the original ingredient names.
-const friendlyName = (name) => name.split(' / ')[0].replace(/\s*\([^)]*\)/g, '').trim() || name;
 const isPiece = (unit) => unit === 'piece' || unit === 'pieces';
 const fieldUnit = (unit) => (isPiece(unit) ? 'pcs' : unit === 'loaf_450g' ? 'loaf' : unit === 'litre' ? 'L' : unit);
 const unitWord = (unit, amount) => (unit === 'loaf_450g' ? (Number(amount) === 1 ? 'loaf' : 'loaves') : fieldUnit(unit));
@@ -15,6 +15,9 @@ const MAX_CUSTOMERS = 100000;
 const BUY_STEP = 8;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ASK_DELAY = 300;
+const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
+const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
+const itemStockText = (item) => `${stockNumber(item.stock)} ${item.unit === 'unit' ? 'pcs' : item.unit}`;
 
 const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 function planDateLine(iso) {
@@ -27,7 +30,8 @@ function Note({ tone = 'info', children }) {
 }
 
 // All planner state lives here (the page owns it) so the hero, the ingredient list and the card agree and nothing is lost when switching tabs.
-export function usePlanner(selectedDate, enabled, setSelectedDate) {
+// inventory = { items, error }: the inventory items the page already loaded. They are only read, never changed.
+export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {}) {
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState('');
   const [optionsLoading, setOptionsLoading] = useState(false);
@@ -39,7 +43,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate) {
   const [weather, setWeather] = useState('');
   const [view, setView] = useState('cook');
   const [showAllBuy, setShowAllBuy] = useState(false);
-  const [stock, setStock] = useState({});
+  const [typed, setTyped] = useState({}); // amounts the user typed; '' means the user emptied the field (counts as 0)
   const [query, setQuery] = useState('');
   const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
@@ -73,6 +77,15 @@ export function usePlanner(selectedDate, enabled, setSelectedDate) {
     }
   }, [enabled, loadOptions]);
 
+  // Usable stock from the inventory for the planned day (not expired, not expiring before that day).
+  const inventoryItems = inventory.items ?? null;
+  const fromStock = useMemo(() => (options && inventoryItems ? plannerStock(options.ingredients, inventoryItems, ISO_DATE.test(selectedDate || '') ? selectedDate : '') : null), [options, inventoryItems, selectedDate]);
+  const stockError = !inventoryItems && Boolean(inventory.error);
+  const stock = useMemo(() => {
+    const amounts = {};
+    if (fromStock) Object.entries(fromStock.amounts).forEach(([name, info]) => { amounts[name] = String(info.amount); });
+    return { ...amounts, ...typed };
+  }, [fromStock, typed]);
   const stockPayload = useMemo(() => {
     const payload = {};
     Object.entries(stock).forEach(([name, value]) => {
@@ -134,9 +147,12 @@ export function usePlanner(selectedDate, enabled, setSelectedDate) {
   const typeCustomers = (value) => { setCustomerMode('own'); setCustomers(value); };
   const usePrediction = () => { if (suggestion.status === 'ready') { setCustomerMode('auto'); setCustomers(String(suggestion.value)); } };
   const setDate = (value) => { if (setSelectedDate && ISO_DATE.test(value) && value >= isoDaysFromNow(0)) setSelectedDate(value); };
-  const setAmount = (name, value) => setStock((previous) => ({ ...previous, [name]: value }));
-  const hasTyped = Object.values(stock).some((value) => value !== '');
-  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, setAmount, clearAmounts: () => setStock({}), hasTyped, query, setQuery, result, loading, error, changed, update };
+  const setAmount = (name, value) => setTyped((previous) => ({ ...previous, [name]: value }));
+  const useMyStock = () => setTyped({});
+  const clearAll = () => setTyped(Object.fromEntries((options?.ingredients ?? []).map((item) => [item.name, ''])));
+  const hasTyped = Object.keys(typed).length > 0;
+  const hasAmounts = Object.values(stock).some((value) => value !== '');
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -271,7 +287,8 @@ function PlanCard({ planner, inline }) {
 
 /* ------------------------------------------------------------ the tab body */
 export default function StockPlannerPanel({ planner, active, isWide, onUpdate }) {
-  const { options, optionsError, optionsLoading, query, stock } = planner;
+  const { options, optionsError, optionsLoading, query, stock, typed, fromStock, stockError } = planner;
+  const [showDetails, setShowDetails] = useState(false);
 
   const rows = useMemo(() => (options ? options.ingredients.map((item) => ({ ...item, label: friendlyName(item.name) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [options]);
   const needle = query.trim().toLowerCase();
@@ -322,27 +339,51 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
         </section>
 
         <div className="iv-plan-head">
-          <div><h2>What's left in the kitchen?</h2><p>Type the amounts, then update the plan.</p></div>
+          <div><h2>What's left in the kitchen?</h2><p>{stockError ? 'Type the amounts, then update the plan.' : 'Filled from your inventory. You can change any amount.'}</p></div>
           <div className="iv-tools">
-            {planner.hasTyped && <button type="button" className="iv-link" onClick={planner.clearAmounts}>Clear amounts</button>}
+            <span className="iv-plan-links">
+              {planner.hasTyped && <button type="button" className="iv-link" onClick={planner.useMyStock}>Use my stock</button>}
+              {planner.hasAmounts && <button type="button" className="iv-link" onClick={planner.clearAll}>Clear all</button>}
+            </span>
             <label className="iv-search"><Search size={17} aria-hidden="true" /><input type="search" value={query} onChange={(event) => planner.setQuery(event.target.value)} placeholder="Find ingredient" aria-label="Find ingredient" /></label>
           </div>
         </div>
+
+        {stockError && <p className="iv-plan-stocknote" role="alert">Could not read your stock. Type the amounts.</p>}
 
         {shown.length === 0 ? <div className="iv-empty"><p>No ingredient matches “{query.trim()}”.</p><button type="button" className="iv-btn is-outline" onClick={() => planner.setQuery('')}>Clear</button></div> : <ul className="iv-plan-grid">
           {shown.map((row, index) => {
             const value = stock[row.name] ?? '';
             const filled = value !== '' && Number(value) > 0;
             const id = `iv-plan-${index}-${row.name.replace(/[^a-z0-9]+/gi, '-')}`;
+            const info = fromStock?.amounts[row.name];
+            const own = row.name in typed;
+            const differs = Boolean(info) && own && Number(value || 0) !== info.amount;
+            const left = info ? [info.early > 0 && `${stockText(info.early, row.unit)} expires before this day`, info.expired > 0 && `${stockText(info.expired, row.unit)} expired`].filter(Boolean) : [];
+            const lines = info ? [differs ? `Stock: ${stockText(info.amount, row.unit)}` : left.length === 0 && 'From stock', ...left].filter(Boolean) : [];
             return <li key={row.name} className={`iv-plan-row${filled ? ' has-value' : ''}`}>
-              <label htmlFor={id}>{row.label}</label>
+              <div className="iv-plan-name">
+                <label htmlFor={id}>{row.label}</label>
+                {lines.length > 0 && <small id={`${id}-from`} className="iv-plan-from">{lines.join(' · ')}</small>}
+              </div>
               <span className="iv-unit-field">
-                <input id={id} type="number" inputMode="decimal" min="0" step="any" placeholder="0" value={value} onChange={onAmount(row.name)} onKeyDown={onKeyDown} />
+                <input id={id} type="number" inputMode="decimal" min="0" step="any" placeholder="0" value={value} onChange={onAmount(row.name)} onKeyDown={onKeyDown} aria-describedby={lines.length > 0 ? `${id}-from` : undefined} />
                 <span aria-hidden="true">{fieldUnit(row.unit)}</span>
               </span>
             </li>;
           })}
         </ul>}
+
+        {fromStock && options.ingredients.length > 0 && <div className="iv-plan-summary">
+          <p>{fromStock.matchedCount} of {options.ingredients.length} ingredients come from your inventory. <button type="button" className="iv-link" aria-expanded={showDetails} aria-controls="iv-plan-unused" onClick={() => setShowDetails((open) => !open)}>{showDetails ? 'Hide details' : 'Show details'}</button></p>
+          {showDetails && <div id="iv-plan-unused" className="iv-plan-unused">
+            {fromStock.unmatched.length === 0 ? <p>Every item in your inventory is used here.</p> : <>
+              <p>Not used here:</p>
+              <ul>{fromStock.unmatched.map((item) => <li key={item.id ?? item.name}><span>{item.name}</span><b>{itemStockText(item)}</b></li>)}</ul>
+              <p>To use an item here, give it the same name as in this list with Edit item.</p>
+            </>}
+          </div>}
+        </div>}
 
         {!isWide && <button type="button" className="iv-btn is-yellow iv-plan-wide-btn" onClick={onUpdate} disabled={planner.loading || !planner.canRun}>{planner.loading ? 'Updating…' : 'Update plan'}</button>}
         {!isWide && <PlanCard planner={planner} inline />}
