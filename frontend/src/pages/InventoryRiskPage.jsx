@@ -1,10 +1,9 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, LogOut, Minus, Package, PackageX, Pencil, Plus, Search, ShieldAlert, Trash2, TrendingDown, Truck, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChefHat, Info, LogOut, Minus, PackageX, Pencil, Plus, Search, Trash2, TrendingDown, Truck, X } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
 import StockPlannerPanel, { PlanHero, usePlanner } from '../components/StockPlannerPanel.jsx';
-import { Notice, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
 import { restaurantMenu, menuCategories } from '../data/restaurantMenu.js';
 import { Plate } from './HomePage.jsx';
 import './InventoryRiskPage.css';
@@ -810,24 +809,24 @@ function CookTab({ active, isWide, dishState, infos, activeInfo, itemsById, port
 }
 
 /* --------------------------------------------------------- cost & savings tab */
-function BarLine({ label, value, max, valueLabel, subLabel }) {
-  const width = max > 0 ? Math.max(value > 0 ? 2 : 0, (value / max) * 100) : 0;
-  return <div className="horizontal-bar-row">
-    <div className="horizontal-bar-label"><strong>{label}</strong>{subLabel && <span>{subLabel}</span>}</div>
-    <div className="horizontal-bar-track"><div className="horizontal-bar-fill" style={{ width: `${width}%` }} /></div>
-    <div className="horizontal-bar-value">{valueLabel}</div>
-  </div>;
-}
+const REASON_COLOURS = { expired_stock: '#c43a2c', spoilage: '#f2b632', excess_preparation: '#90c0a5', overstocking: '#2a7a4f' };
+const reasonColour = (reason) => REASON_COLOURS[reason] || '#9aa8a0';
+const periodWords = (period) => (period === 'day' ? 'today' : period === 'week' ? 'the last 7 days' : 'the last 30 days');
+const RECORD_STEP = 5;
+const RISK_STEP = 4;
+const FIX_COUNT = 5;
 
-function FinancialAnalysis({ version, change }) {
+// Holds the period, the report and the savings percent, so the hero, the left side and the card always agree.
+function useCostReport(version, enabled) {
   const [period, setPeriod] = useState('month');
-  const [reductionPercent, setReductionPercent] = useState(20);
+  const [percent, setPercent] = useState(20);
   const [report, setReport] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    if (!enabled) return undefined;
     let cancelled = false;
     setLoading(true);
     fetchCostSavings(period)
@@ -835,115 +834,284 @@ function FinancialAnalysis({ version, change }) {
       .catch((failure) => { if (!cancelled) setError(failure.message); })
       .finally(() => { if (!cancelled) setLoading(false); });
     return () => { cancelled = true; };
-  }, [period, version, reload]);
+  }, [enabled, period, version, reload]);
 
-  const commitRecord = async (record, key, value) => {
-    if (value === '' || Number(value) === record[key]) return;
-    setError('');
-    try {
-      await change(() => correctWasteRecord(record.id, key === 'quantity' ? { quantity: Number(value) } : { purchase_cost_per_unit: Number(value) }));
-    } catch (failure) {
-      setError(failure.message);
-      setReload((count) => count + 1);
-    }
-  };
+  return { period, setPeriod, percent, setPercent, report, loading, error, retry: () => setReload((count) => count + 1), stale: Boolean(report) && report.period !== period };
+}
 
-  const periodLabel = period === 'day' ? 'today' : period === 'week' ? 'the last 7 days' : 'the last 30 days';
-  const periodSwitch = <div className="segmented-control" role="group" aria-label="Reporting period">{periodOptions.map((option) => <button key={option.id} className={period === option.id ? 'active' : ''} type="button" aria-pressed={period === option.id} onClick={() => setPeriod(option.id)}>{option.label}</button>)}</div>;
-  const heading = <div className="iv-subhead">
-    <div><h2>Cost &amp; savings calculator</h2><p>Financial view inside Component 2</p></div>
-    {periodSwitch}
+// Every calendar day from from_date to to_date, so days without waste stay empty.
+function calendarDays(from, to) {
+  const days = [];
+  const end = Date.parse(`${to}T00:00:00Z`);
+  for (let time = Date.parse(`${from}T00:00:00Z`); time <= end && days.length < 400; time += 86400000) days.push(new Date(time).toISOString().slice(0, 10));
+  return days;
+}
+
+function PeriodSwitch({ period, onChange }) {
+  return <div className="iv-seg" role="group" aria-label="Reporting period">
+    {periodOptions.map((option) => <button key={option.id} type="button" className={period === option.id ? 'is-on' : undefined} aria-pressed={period === option.id} onClick={() => onChange(option.id)}>{option.label}</button>)}
   </div>;
+}
 
+function CostHero({ cost }) {
+  const { report, period, setPeriod, loading, error, stale } = cost;
+  const toggle = <PeriodSwitch period={period} onChange={setPeriod} />;
   if (!report) {
-    return <div className="iv-stack">
-      {heading}
-      {loading && !error && <Notice><span role="status">Loading the cost &amp; savings report…</span></Notice>}
-      {error && <><Notice tone="warning">{error}</Notice><div><button type="button" className="iv-btn is-outline" onClick={() => setReload((count) => count + 1)}>Try again</button></div></>}
+    return <div className="iv-costhero">
+      <div className="iv-costhero-main is-start">
+        <div className="iv-costhero-text">
+          <h1>Cost and savings</h1>
+          <p role={error ? undefined : 'status'}>{error ? 'The report could not be loaded.' : loading ? 'Loading the report…' : ''}</p>
+        </div>
+        {toggle}
+      </div>
     </div>;
   }
 
-  const totalCost = report.recorded_waste_cost;
-  const potentialSavings = totalCost * (Number(reductionPercent) / 100);
-  const byIngredient = report.by_ingredient;
-  const byCategory = report.by_reason;
-  const trend = report.trend;
-  const maxCategory = Math.max(1, ...byCategory.map((row) => row.cost));
-  const maxIngredient = Math.max(1, ...byIngredient.map((row) => row.cost));
-  const maxTrend = Math.max(1, ...trend.map((row) => row.cost));
+  const total = report.recorded_waste_cost;
+  const amount = formatLKR(total);
+  const shrink = amount.length <= 10 ? 1 : Math.max(0.4, (10 / amount.length) ** 1.3);
+  const words = periodWords(report.period);
+  const count = report.record_count;
+  const sub = count === 0 ? `No waste recorded ${report.period === 'day' ? words : `in ${words}`}.` : `${count} ${count === 1 ? 'record' : 'records'} ${report.period === 'day' ? words : `in ${words}`}.`;
 
-  return <div className="iv-stack">
-    {heading}
-    {error && <Notice tone="warning">{error}</Notice>}
-    {loading && <Notice><span role="status">Updating the report…</span></Notice>}
+  const days = calendarDays(report.from_date, report.to_date);
+  const costByDay = new Map();
+  report.trend.forEach((point) => costByDay.set(point.date, (costByDay.get(point.date) || 0) + point.cost));
+  const top = Math.max(0, ...days.map((day) => costByDay.get(day) || 0));
+  const topIndex = days.findIndex((day) => (costByDay.get(day) || 0) === top);
+  const showChart = report.period !== 'day' && total > 0 && top > 0 && days.length > 1;
+  const edge = Math.ceil(days.length * 0.12);
+  const mid = Math.floor((days.length - 1) / 2);
 
-    <div className="stats-grid four finance-stats">
-      <StatCard label="Recorded waste cost" value={formatLKR(totalCost, { compact: true })} detail={`Calculated from ${report.record_count} records · ${periodLabel}`} icon={CircleDollarSign} tone="red" />
-      <StatCard label="Estimated potential savings" value={formatLKR(potentialSavings, { compact: true })} detail={`${reductionPercent}% illustrative reduction assumption`} icon={Coins} tone="green" />
-      <StatCard label="Inventory value at risk" value={formatLKR(report.inventory_value_at_risk, { compact: true })} detail="Separate from waste already recorded" icon={ShieldAlert} tone="orange" />
-      <StatCard label="Waste records" value={report.record_count} detail={`${report.quantity_wasted.toLocaleString('en-LK', { maximumFractionDigits: 2 })} total units / quantities`} icon={ClipboardList} tone="blue" />
-    </div>
-
-    <Notice tone="warning">Recorded waste cost is based only on waste logs in the selected period. Inventory value at risk is a separate exposure estimate, and potential savings are hypothetical—not guaranteed or observed savings.</Notice>
-
-    <div className="two-column-grid finance-chart-grid">
-      <Panel title="Highest-cost wasted items" subtitle="Ranked by calculated loss: quantity wasted × purchase cost per unit.">
-        {byIngredient.length ? <div className="horizontal-bar-chart">{byIngredient.slice(0, 5).map((row) => <BarLine key={`${row.ingredient_id}-${row.name}`} label={row.name} value={row.cost} max={maxIngredient} valueLabel={formatLKR(row.cost)} subLabel={`${row.records} record${row.records === 1 ? '' : 's'}`} />)}</div> : <div className="empty-chart">No recorded waste for this period.</div>}
-      </Panel>
-      <Panel title="Loss by waste category" subtitle="Shows the recorded financial contribution of each reason.">
-        {byCategory.length ? <div className="category-bars">{byCategory.map((row, index) => <div className="category-row" key={row.reason}><div className="category-head"><span><i className={`category-dot c-${index % 4}`} />{reasonLabel(row.reason)}</span><strong>{formatLKR(row.cost)}</strong></div><div className="category-track"><span className={`category-fill c-${index % 4}`} style={{ width: `${(row.cost / maxCategory) * 100}%` }} /></div><small>{`${row.share_percent.toFixed(1)}% of selected-period waste cost`}</small></div>)}</div> : <div className="empty-chart">No category costs to display.</div>}
-      </Panel>
-    </div>
-
-    <Panel title="Waste-cost trend" subtitle={`Daily recorded waste cost during ${periodLabel}.`}>
-      {trend.length ? <div className="trend-chart" aria-label="Recorded waste cost by date">
-        {trend.map((point) => <div className="trend-column" key={point.date} title={`${formatDate(point.date)}: ${formatLKR(point.cost)}`}><div className="trend-bar-wrap"><div className="trend-bar" style={{ height: `${Math.max(5, (point.cost / maxTrend) * 100)}%` }} /></div><strong>{formatLKR(point.cost, { compact: true })}</strong><span>{new Date(`${point.date}T00:00:00`).toLocaleDateString('en-LK', { day: 'numeric', month: 'short' })}</span></div>)}
-      </div> : <div className="empty-chart">No trend data in this reporting window.</div>}
-    </Panel>
-
-    <div className="two-column-grid saving-grid">
-      <Panel title="Estimated savings scenario" subtitle="Adjust the assumed reduction rate to explore a prevention scenario.">
-        <div className="savings-result"><div><span>Estimated potential savings</span><strong>{formatLKR(potentialSavings)}</strong><small>Based on {formatLKR(totalCost)} recorded waste cost</small></div><div className="savings-ring" style={{ '--percentage': `${reductionPercent * 3.6}deg` }}><span>{reductionPercent}%</span></div></div>
-        <label className="range-label"><span>Assumed waste reduction</span><strong>{reductionPercent}%</strong></label>
-        <input className="savings-range" type="range" min="0" max="50" step="5" value={reductionPercent} onChange={(event) => setReductionPercent(Number(event.target.value))} />
-        <div className="range-scale"><span>0%</span><span>25%</span><span>50%</span></div>
-        <p className="helper-copy">This is a configurable what-if assumption, not a validated AI prediction. If no waste is recorded in the selected period, estimated savings remain Rs. 0.</p>
-      </Panel>
-      <Panel title="Observed savings comparison" subtitle="Actual savings require comparable before-and-after intervention records.">
-        <div className="observed-empty"><span className="observed-icon"><Info size={21} /></span><strong>Not available yet</strong><p>No adjusted baseline and post-intervention comparison records exist, so observed savings cannot be calculated honestly.</p><div className="formula-chip">Adjusted baseline cost − post-intervention cost</div></div>
-      </Panel>
-    </div>
-
-    <Panel title="Inventory value at risk" subtitle="Purchase value of stock that is expired or may remain unused before near-term expiry. Not counted as waste cost unless later recorded as waste.">
-      <div className="risk-value-list">
-        {report.value_at_risk_items.length === 0 && <div className="empty-chart">No stock is currently at risk.</div>}
-        {report.value_at_risk_items.map((item) => <div className="risk-value-row" key={item.ingredient_id}><div className="risk-value-name"><span className={`risk-value-icon ${item.risk_level === 'High' ? 'high' : 'medium'}`}><Package size={16} /></span><div><strong>{item.name}</strong><small>{round(item.at_risk_quantity)} {item.unit} estimated at risk · {item.days_to_expiry !== null && item.days_to_expiry < 0 ? 'expired stock' : `expiry in ${item.days_to_expiry} days`}</small></div></div><StatusBadge tone={item.risk_level === 'High' ? 'red' : 'orange'}>{item.risk_level} risk</StatusBadge><strong className="risk-value-amount">{formatLKR(item.value_at_risk)}</strong></div>)}
+  return <div className={`iv-costhero${stale ? ' is-stale' : ''}`}>
+    <div className="iv-costhero-main">
+      <p className="iv-cost-big" style={{ '--iv-shrink': shrink }}>{amount}</p>
+      <div className="iv-costhero-text">
+        <h1>lost to waste</h1>
+        <p>{sub}</p>
       </div>
-      <div className="risk-total-row"><span>Total estimated inventory exposure</span><strong>{formatLKR(report.inventory_value_at_risk)}</strong></div>
-    </Panel>
-
-    <Panel title="Prioritised prevention opportunities" subtitle="Priority combines recorded waste cost in the selected period and separate inventory exposure.">
-      {report.priorities.length ? <div className="priority-list">{report.priorities.map((entry, index) => <div className="priority-row" key={entry.ingredient_id}><span className="priority-rank">{index + 1}</span><div className="priority-main"><strong>{entry.name}</strong><p>{entry.recorded_loss > 0 ? `Recorded loss: ${formatLKR(entry.recorded_loss)}. ` : 'No recorded waste cost in this period. '}{entry.value_at_risk > 0 ? `Additional inventory exposure: ${formatLKR(entry.value_at_risk)}. ` : ''}{entry.recommendation}</p></div><div className="priority-values"><span>Waste cost <strong>{formatLKR(entry.recorded_loss)}</strong></span><span>At risk <strong>{formatLKR(entry.value_at_risk)}</strong></span></div></div>)}</div> : <div className="empty-chart">No financial priorities in this reporting period.</div>}
-    </Panel>
-
-    <Panel title="Waste records & calculated costs" subtitle="Correct a quantity or unit purchase cost and press Enter. The batch stock, cost and dashboard totals update." action={<span className="micro-tag">Saved in the database</span>}>
-      {report.records.length ? <div className="table-wrap"><table className="waste-table">
-        <thead><tr><th>Item &amp; date</th><th>Quantity wasted</th><th>Unit</th><th>Unit purchase cost</th><th>Reason</th><th>Calculated loss</th></tr></thead>
-        <tbody>{report.records.map((record) => <tr key={record.id}>
-          <td><div className="table-primary">{record.ingredient_name}</div><div className="table-secondary">W-{record.id} · {formatDate(record.waste_date)}</div></td>
-          <td><input className="table-number-input" type="number" min="0" step="any" key={`${record.id}-q-${record.quantity}`} defaultValue={record.quantity} aria-label={`Quantity wasted for ${record.ingredient_name}`} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = record.quantity; event.currentTarget.blur(); } }} onBlur={(event) => commitRecord(record, 'quantity', event.target.value)} /></td>
-          <td>{record.unit}</td>
-          <td><label className="unit-cost-input"><span>Rs.</span><input type="number" min="0" step="any" key={`${record.id}-c-${record.purchase_cost_per_unit}`} defaultValue={record.purchase_cost_per_unit} aria-label={`Unit purchase cost for ${record.ingredient_name}`} onKeyDown={(event) => { if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = record.purchase_cost_per_unit; event.currentTarget.blur(); } }} onBlur={(event) => commitRecord(record, 'purchase_cost_per_unit', event.target.value)} /></label></td>
-          <td><StatusBadge tone={record.reason === 'expired_stock' ? 'red' : record.reason === 'spoilage' ? 'orange' : 'neutral'}>{reasonLabel(record.reason)}</StatusBadge></td>
-          <td><strong>{formatLKR(record.loss)}</strong></td>
-        </tr>)}</tbody>
-        <tfoot><tr><td colSpan="5">Total recorded waste cost ({periodLabel})</td><td><strong>{formatLKR(totalCost)}</strong></td></tr></tfoot>
-      </table></div> : <div className="empty-chart">No waste records exist for this reporting period. Recorded cost and estimated savings are Rs. 0.</div>}
-    </Panel>
-
-    <Notice>Priorities in this view are transparent, rule-based examples built from your recorded waste and stock. The interface does not run an AI model or establish causal savings.</Notice>
+      {toggle}
+    </div>
+    {showChart && <div className="iv-trend" role="group" aria-label="Waste cost for each day">
+      <div className="iv-trend-bars" style={{ gridTemplateColumns: `repeat(${days.length}, minmax(0, 1fr))` }}>
+        {days.map((day, index) => {
+          const value = costByDay.get(day) || 0;
+          const place = index < edge ? ' is-start' : index >= days.length - edge ? ' is-end' : '';
+          const text = `${shortDate(day)}: ${formatLKR(value)}`;
+          return <div key={day} className={`iv-trend-slot${place}`} style={{ '--h': `${Math.max(4, (value / top) * 66)}px` }}>
+            {value > 0 && <span className="iv-trend-bar" tabIndex={0} role="img" aria-label={text}><span className="iv-trend-tip" aria-hidden="true">{text}</span></span>}
+            {index === topIndex && <span className="iv-trend-max" aria-hidden="true">{formatLKR(value)}</span>}
+          </div>;
+        })}
+      </div>
+      <div className="iv-trend-axis" aria-hidden="true">
+        <span className="is-first">{shortDate(days[0])}</span>
+        <span className="is-mid" style={{ left: `${((mid + 0.5) / days.length) * 100}%` }}>{shortDate(days[mid])}</span>
+        <span className="is-last">Today</span>
+      </div>
+      <ul className="iv-sr">{days.filter((day) => costByDay.get(day) > 0).map((day) => <li key={day}>{shortDate(day)}: {formatLKR(costByDay.get(day))}</li>)}</ul>
+    </div>}
   </div>;
 }
+
+// Lost (waste records) and at risk (stock) joined by ingredient, best five first.
+function buildFixList(report, itemsById) {
+  const rows = new Map();
+  const row = (id, name) => {
+    if (!rows.has(id)) rows.set(id, { id, name, lost: 0, risk: 0 });
+    return rows.get(id);
+  };
+  report.by_ingredient.forEach((entry) => { if (entry.ingredient_id != null) row(entry.ingredient_id, entry.name).lost += entry.cost; });
+  report.value_at_risk_items.forEach((entry) => { if (entry.ingredient_id != null) row(entry.ingredient_id, entry.name).risk += entry.value_at_risk; });
+  return [...rows.values()]
+    .map((entry) => ({ ...entry, name: itemsById?.get(entry.id)?.name || entry.name, total: entry.lost + entry.risk }))
+    .filter((entry) => entry.total > 0)
+    .sort((a, b) => b.total - a.total)
+    .slice(0, FIX_COUNT);
+}
+
+function riskLine(entry, itemsById) {
+  const item = itemsById?.get(entry.ingredient_id);
+  const quantity = withUnit(entry.at_risk_quantity, entry.unit);
+  const days = entry.days_to_expiry;
+  const left = days === null || days === undefined ? '' : days < 0 ? 'Expired' : days === 0 ? 'Expires today' : `${days} day${days === 1 ? '' : 's'} left`;
+  return { name: item?.name || entry.name, text: left ? `${quantity}, ${left}` : quantity };
+}
+
+function CostCard({ cost, itemsById, allRisk, onToggleRisk }) {
+  const { report, percent, setPercent } = cost;
+  const words = periodWords(report.period);
+  const saving = report.recorded_waste_cost * (percent / 100);
+  const amount = formatLKR(saving);
+  const shrink = amount.length <= 10 ? 1 : Math.max(0.5, 10 / amount.length);
+  const risky = report.value_at_risk_items;
+  const shown = allRisk ? risky : risky.slice(0, RISK_STEP);
+  return <div className="iv-save">
+    <h2 className="iv-save-h">What could you save?</h2>
+    <p className="iv-save-sub">If you waste <b>{percent}%</b> less than {words}</p>
+    <p className="iv-save-amt" style={{ '--iv-shrink': shrink }} aria-live="polite">{amount}</p>
+    <input className="iv-save-range" type="range" min="0" max="50" step="5" value={percent} onChange={(event) => setPercent(Number(event.target.value))} aria-label="Waste reduction in percent" aria-valuetext={`${percent} percent`} style={{ '--iv-ratio': percent / 50 }} />
+    <div className="iv-save-scale" aria-hidden="true"><span>0%</span><span>25%</span><span>50%</span></div>
+    <p className="iv-save-note">This is an estimate you can adjust, not a prediction.</p>
+
+    <div className="iv-risk-head">
+      <h3>Stock still at risk</h3>
+      <strong>{formatLKR(report.inventory_value_at_risk)}</strong>
+    </div>
+    <p className="iv-risk-sub">Not counted as lost unless you record it as waste.</p>
+    {risky.length === 0 ? <p className="iv-risk-none">No stock is at risk right now.</p> : <ul className="iv-risk-list">
+      {shown.map((entry) => {
+        const line = riskLine(entry, itemsById);
+        return <li key={entry.ingredient_id}>
+          <div><strong>{line.name}</strong><span>{line.text}</span></div>
+          <b>{formatLKR(entry.value_at_risk)}</b>
+        </li>;
+      })}
+    </ul>}
+    {risky.length > RISK_STEP && <button type="button" className="iv-btn is-outline iv-risk-more" aria-expanded={allRisk} onClick={onToggleRisk}>{allRisk ? 'See fewer' : `See all ${risky.length}`}</button>}
+
+    <div className="iv-save-real">
+      <strong>Real savings are not available yet</strong>
+      <p>They need records from before and after you start using SmartPlate.</p>
+    </div>
+  </div>;
+}
+
+function CostTab({ active, isWide, cost, itemsById, change }) {
+  const { report, loading, error, retry, stale } = cost;
+  const [allRecords, setAllRecords] = useState(false);
+  const [allRisk, setAllRisk] = useState(false);
+  const [saveError, setSaveError] = useState('');
+
+  // Enter or leaving the field saves; Escape and any error put the old value back.
+  const commitRecord = async (record, key, input) => {
+    const old = record[key];
+    const raw = input.value.trim();
+    const next = Number(raw);
+    if (raw === '' || !Number.isFinite(next) || next === old) { input.value = old; return; }
+    if (next < 0) { input.value = old; setSaveError('Enter zero or more.'); return; }
+    setSaveError('');
+    try {
+      await change(() => correctWasteRecord(record.id, key === 'quantity' ? { quantity: next } : { purchase_cost_per_unit: next }));
+    } catch (failure) {
+      input.value = old;
+      setSaveError(failure.message);
+      retry();
+    }
+  };
+  const fieldKeys = (record, key) => (event) => {
+    if (event.key === '-') event.preventDefault();
+    if (event.key === 'Enter') event.currentTarget.blur();
+    if (event.key === 'Escape') { event.currentTarget.value = record[key]; event.currentTarget.blur(); }
+  };
+
+  let body;
+  if (!report) {
+    body = <>
+      {loading && !error && <Callout><span role="status">Loading the cost and savings report…</span></Callout>}
+      {error && <><Callout tone="warning">{error}</Callout><div><button type="button" className="iv-btn is-outline" onClick={retry}>Try again</button></div></>}
+    </>;
+  } else {
+    const reasons = [...report.by_reason].filter((entry) => entry.cost > 0).sort((a, b) => b.cost - a.cost);
+    const fix = buildFixList(report, itemsById);
+    const fixMax = fix[0]?.total || 1;
+    const records = [...report.records].sort((a, b) => b.waste_date.localeCompare(a.waste_date) || b.id - a.id);
+    const visible = allRecords ? records : records.slice(0, RECORD_STEP);
+    const inlineCard = !isWide && <div className="iv-card is-inline iv-cost-card"><CostCard cost={cost} itemsById={itemsById} allRisk={allRisk} onToggleRisk={() => setAllRisk((open) => !open)} /></div>;
+
+    body = <div className={stale ? 'iv-cost-body is-stale' : 'iv-cost-body'}>
+      {error && <div className="iv-cost-alert"><Callout tone="warning">Could not refresh the report: {error}</Callout><button type="button" className="iv-btn is-outline" onClick={retry}>Try again</button></div>}
+      <div className="iv-cost-top">
+        <section aria-labelledby="iv-why-h">
+          <h2 id="iv-why-h">Why food was wasted</h2>
+          {reasons.length === 0 ? <p className="iv-cost-none">No waste has been recorded in this period.</p> : <>
+            <div className="iv-why-bar" aria-hidden="true" style={{ gridTemplateColumns: reasons.map((entry) => `minmax(6px, ${entry.cost}fr)`).join(' ') }}>
+              {reasons.map((entry) => <span key={entry.reason} style={{ background: reasonColour(entry.reason) }} />)}
+            </div>
+            <ul className="iv-why-list">
+              {reasons.map((entry) => <li key={entry.reason}>
+                <i style={{ background: reasonColour(entry.reason) }} aria-hidden="true" />
+                <span className="iv-why-name">{reasonLabel(entry.reason)}</span>
+                <span className="iv-why-pct">{entry.share_percent.toFixed(1)}%</span>
+                <strong>{formatLKR(entry.cost)}</strong>
+              </li>)}
+            </ul>
+          </>}
+        </section>
+
+        <section aria-labelledby="iv-fix-h">
+          <h2 id="iv-fix-h">Fix these first</h2>
+          {fix.length === 0 ? <p className="iv-cost-none">Nothing has been lost or is at risk, so there is nothing to fix.</p> : <>
+            <ul className="iv-fix-legend" aria-hidden="true"><li><i style={{ background: 'var(--iv-red)' }} />Already lost</li><li><i style={{ background: 'var(--iv-yellow)' }} />Still at risk</li></ul>
+            <ul className="iv-fix-list">
+              {fix.map((entry) => <li key={entry.id}>
+                <div className="iv-fix-head">
+                  <strong>{entry.name}</strong>
+                  <span>{[entry.lost > 0 && `${formatLKR(entry.lost)} lost`, entry.risk > 0 && `${formatLKR(entry.risk)} at risk`].filter(Boolean).join(', ')}</span>
+                </div>
+                <div className="iv-fix-bar" style={{ width: `${(entry.total / fixMax) * 100}%`, gridTemplateColumns: [entry.lost > 0 && `${entry.lost}fr`, entry.risk > 0 && `${entry.risk}fr`].filter(Boolean).join(' ') }} aria-hidden="true">
+                  {entry.lost > 0 && <span style={{ background: 'var(--iv-red)' }} />}
+                  {entry.risk > 0 && <span style={{ background: 'var(--iv-yellow)' }} />}
+                </div>
+              </li>)}
+            </ul>
+          </>}
+        </section>
+      </div>
+
+      {inlineCard}
+
+      <section className="iv-records" aria-labelledby="iv-rec-h">
+        <div className="iv-rec-head">
+          <h2 id="iv-rec-h">Waste records</h2>
+          <p>Correct a quantity or cost and the totals update</p>
+        </div>
+        {saveError && <div className="iv-cost-alert" role="alert"><Callout tone="error">{saveError}</Callout></div>}
+        {records.length === 0 ? <p className="iv-cost-none">No waste has been recorded in this period.</p> : <>
+          <table className="iv-rec-table">
+            <caption className="iv-sr">Waste records, newest first</caption>
+            <colgroup><col /><col className="c-wasted" /><col className="c-cost" /><col className="c-reason" /><col className="c-loss" /></colgroup>
+            <thead><tr><th scope="col">Item</th><th scope="col">Wasted</th><th scope="col">Unit cost</th><th scope="col">Reason</th><th scope="col" className="is-end">Loss</th></tr></thead>
+            <tbody>
+              {visible.map((record) => <tr key={record.id}>
+                <td className="iv-rec-item"><strong>{record.ingredient_name}</strong><span>{shortDate(record.waste_date)}</span></td>
+                <td className="iv-rec-wasted">
+                  <label><span className="iv-rec-label">Wasted</span>
+                    <span className="iv-unit-field iv-rec-qty">
+                      <input type="number" inputMode="decimal" min="0" step="any" key={`${record.id}-q-${record.quantity}`} defaultValue={record.quantity} aria-label={`Quantity wasted for ${record.ingredient_name}`} onKeyDown={fieldKeys(record, 'quantity')} onBlur={(event) => commitRecord(record, 'quantity', event.target)} />
+                      <span>{unitText(record.unit, record.quantity)}</span>
+                    </span>
+                  </label>
+                </td>
+                <td className="iv-rec-cost">
+                  <label><span className="iv-rec-label">Unit cost</span>
+                    <span className="iv-money-field">
+                      <span>Rs.</span>
+                      <input type="number" inputMode="decimal" min="0" step="any" key={`${record.id}-c-${record.purchase_cost_per_unit}`} defaultValue={record.purchase_cost_per_unit} aria-label={`Unit cost for ${record.ingredient_name}`} onKeyDown={fieldKeys(record, 'purchase_cost_per_unit')} onBlur={(event) => commitRecord(record, 'purchase_cost_per_unit', event.target)} />
+                    </span>
+                  </label>
+                </td>
+                <td className="iv-rec-reason">{reasonLabel(record.reason)}</td>
+                <td className="iv-rec-loss"><strong>{formatLKR(record.loss)}</strong></td>
+              </tr>)}
+            </tbody>
+          </table>
+          <div className="iv-rec-foot">
+            {records.length > RECORD_STEP && <button type="button" className="iv-btn is-outline" aria-expanded={allRecords} onClick={() => setAllRecords((open) => !open)}>{allRecords ? 'Show fewer' : `Show all ${records.length} records`}</button>}
+            <p className="iv-rec-total">Total {formatLKR(report.recorded_waste_cost)}</p>
+          </div>
+        </>}
+      </section>
+    </div>;
+  }
+
+  return <>
+    <div className="iv-content is-risk iv-cost" role="tabpanel" id="iv-panel-cost" aria-labelledby="iv-tab-cost" hidden={!active}>{body}</div>
+    {isWide && report && <aside className="iv-card-col" hidden={!active} aria-label="What could you save"><div className={`iv-card${stale ? ' is-stale' : ''}`}><CostCard cost={cost} itemsById={itemsById} allRisk={allRisk} onToggleRisk={() => setAllRisk((open) => !open)} /></div></aside>}
+  </>;
+}
+
 
 /* ------------------------------------------------------------------- page */
 export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpenForecast }) {
@@ -1037,7 +1205,9 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
   };
   const cookHeroOn = tab === 'cook' && Boolean(activeDish?.cap);
   const planHeroOn = tab === 'plan';
-  const heroOverridden = cookHeroOn || planHeroOn;
+  const costHeroOn = tab === 'cost';
+  const heroOverridden = cookHeroOn || planHeroOn || costHeroOn;
+  const cost = useCostReport(version, visited.current.has('cost'));
   const planner = usePlanner(selectedDate, visited.current.has('plan'));
   const runPlan = async () => {
     const ok = await planner.update();
@@ -1065,7 +1235,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
 
   const name = user?.full_name || '';
 
-  return <div className={`iv-page${(tab === 'risk' || tab === 'cook' || tab === 'plan') && isWide ? ' has-card' : ''}`}>
+  return <div className={`iv-page${(tab === 'risk' || tab === 'cook' || tab === 'plan' || tab === 'cost') && isWide ? ' has-card' : ''}`}>
     <div className="iv-forest" aria-hidden="true" />
 
     <header className="iv-header">
@@ -1086,6 +1256,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
         <div className={heroOverridden ? 'is-off' : undefined} aria-hidden={heroOverridden || undefined}><Hero overview={overview} loading={loading} loadError={loadError} /></div>
         {cookHeroOn && <CookHero info={activeDish} portionCount={cookPortionCount} onPortions={cook.setPortions} />}
         {planHeroOn && <PlanHero planner={planner} onUpdate={runPlan} />}
+        {costHeroOn && <CostHero cost={cost} />}
       </div>
     </section>
 
@@ -1102,8 +1273,6 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
 
     {visited.current.has('cook') && <CookTab active={tab === 'cook'} isWide={isWide} dishState={dishState} infos={dishInfos} activeInfo={activeDish} itemsById={itemsById} portionCount={cookPortionCount} cook={cook} />}
     {visited.current.has('plan') && <StockPlannerPanel planner={planner} active={tab === 'plan'} isWide={isWide} onUpdate={runPlan} />}
-    {visited.current.has('cost') && <div className="iv-content" role="tabpanel" id="iv-panel-cost" aria-labelledby="iv-tab-cost" hidden={tab !== 'cost'}>
-      <FinancialAnalysis version={version} change={change} />
-    </div>}
+    {visited.current.has('cost') && <CostTab active={tab === 'cost'} isWide={isWide} cost={cost} itemsById={itemsById} change={change} />}
   </div>;
 }
