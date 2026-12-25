@@ -1,7 +1,7 @@
 import BrandMark from '../components/BrandMark.jsx';
 import RegistrationForm from '../components/RegistrationForm.jsx';
 import React, { useEffect, useState } from 'react';
-import { ArrowLeft, ChefHat, Eye, EyeOff, Loader2, ShoppingBag } from 'lucide-react';
+import { ChefHat, Eye, EyeOff, Loader2, ShoppingBag } from 'lucide-react';
 import { fetchAuthCapabilities, loginUser } from '../services/api.js';
 import GoogleSignIn from '../components/GoogleSignIn.jsx';
 import { ForgotPassword } from './ResetPasswordPage.jsx';
@@ -78,10 +78,7 @@ export default function AuthPage({ variant = 'user', initialMode = 'login', onAu
     }
   };
 
-  if (isRegister) return <div className="registration-page">
-    <header className="registration-header"><button type="button" className="auth-brand-link" onClick={() => onNavigate('home')}><BrandMark /><span><strong>SmartPlate</strong><small>Restaurant intelligence</small></span></button><button type="button" className="registration-back" onClick={() => onNavigate('home')}><ArrowLeft size={16} /> Back to home</button></header>
-    <RegistrationForm onAuthenticated={onAuthenticated} onSignIn={() => switchMode('login')} />
-  </div>;
+  if (isRegister) return <RegistrationForm onAuthenticated={onAuthenticated} onSignIn={() => switchMode('login')} onHome={() => onNavigate('home')} />;
 
   return <div className="lp-page">
     <section className="lp-visual">
