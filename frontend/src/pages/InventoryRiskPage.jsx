@@ -3,7 +3,7 @@ import { CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, 
 import { isoDaysFromNow } from '../data/mockData.js';
 import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
-import StockPlannerPanel from '../components/StockPlannerPanel.jsx';
+import StockPlannerPanel, { PlanHero, usePlanner } from '../components/StockPlannerPanel.jsx';
 import { Notice, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
 import { restaurantMenu, menuCategories } from '../data/restaurantMenu.js';
 import { Plate } from './HomePage.jsx';
@@ -1036,6 +1036,16 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
     },
   };
   const cookHeroOn = tab === 'cook' && Boolean(activeDish?.cap);
+  const planHeroOn = tab === 'plan';
+  const heroOverridden = cookHeroOn || planHeroOn;
+  const planner = usePlanner(selectedDate, visited.current.has('plan'));
+  const runPlan = async () => {
+    const ok = await planner.update();
+    if (ok && !isWide) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      window.requestAnimationFrame(() => document.getElementById('iv-plan-card')?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' }));
+    }
+  };
 
   const goTo = (id, { focus = false } = {}) => {
     setTab(id);
@@ -1055,7 +1065,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
 
   const name = user?.full_name || '';
 
-  return <div className={`iv-page${(tab === 'risk' || tab === 'cook') && isWide ? ' has-card' : ''}`}>
+  return <div className={`iv-page${(tab === 'risk' || tab === 'cook' || tab === 'plan') && isWide ? ' has-card' : ''}`}>
     <div className="iv-forest" aria-hidden="true" />
 
     <header className="iv-header">
@@ -1073,8 +1083,9 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
 
     <section className="iv-hero-wrap" aria-label="Inventory summary">
       <div className="iv-hero-stack">
-        <div className={cookHeroOn ? 'is-off' : undefined} aria-hidden={cookHeroOn || undefined}><Hero overview={overview} loading={loading} loadError={loadError} /></div>
+        <div className={heroOverridden ? 'is-off' : undefined} aria-hidden={heroOverridden || undefined}><Hero overview={overview} loading={loading} loadError={loadError} /></div>
         {cookHeroOn && <CookHero info={activeDish} portionCount={cookPortionCount} onPortions={cook.setPortions} />}
+        {planHeroOn && <PlanHero planner={planner} onUpdate={runPlan} />}
       </div>
     </section>
 
@@ -1090,9 +1101,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
     {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} change={change} dishState={dishState} onOpenCook={(dishId) => { cook.chooseDish(dishId); if (!isWide) setCookCardOpen(true); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
 
     {visited.current.has('cook') && <CookTab active={tab === 'cook'} isWide={isWide} dishState={dishState} infos={dishInfos} activeInfo={activeDish} itemsById={itemsById} portionCount={cookPortionCount} cook={cook} />}
-    {visited.current.has('plan') && <div className="iv-content" role="tabpanel" id="iv-panel-plan" aria-labelledby="iv-tab-plan" hidden={tab !== 'plan'}>
-      <StockPlannerPanel selectedDate={selectedDate} />
-    </div>}
+    {visited.current.has('plan') && <StockPlannerPanel planner={planner} active={tab === 'plan'} isWide={isWide} onUpdate={runPlan} />}
     {visited.current.has('cost') && <div className="iv-content" role="tabpanel" id="iv-panel-cost" aria-labelledby="iv-tab-cost" hidden={tab !== 'cost'}>
       <FinancialAnalysis version={version} change={change} />
     </div>}
