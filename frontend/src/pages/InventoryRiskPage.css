@@ -425,6 +425,39 @@ body:has(.iv-shell) { background: #fff; }
 .iv-ml-list .iv-ml-sum { border-top: 2px solid var(--iv-ink); }
 .iv-ml-list .iv-ml-sum strong { font-size: 18px; }
 .iv-ml-list .iv-ml-sum .iv-ml-cost { font-size: 18px; }
+.iv-list-actions { margin-top: 14px; }
+.iv-list-buttons { display: flex; flex-wrap: wrap; gap: 10px; }
+.iv-list-buttons .iv-btn { flex: 1 1 150px; height: 44px; }
+.iv-list-hint { margin-top: 8px; font-size: 13.5px; line-height: 1.4; color: var(--iv-dark-yellow); }
+.iv-list-done { margin-top: 8px; font-size: 14px; font-weight: 600; line-height: 1.4; color: var(--iv-leaf); }
+.iv-list-done:empty { margin: 0; }
+
+/* The printed shopping list. The block is hidden on screen; it only shows while the list is being printed. */
+.iv-print-host { display: none; }
+@page shopping { size: A4; margin: 14mm 14mm 16mm; }
+@media print {
+  html.is-printing-list body > *:not(.iv-print-host) { display: none !important; }
+  html.is-printing-list, html.is-printing-list body { min-width: 0 !important; margin: 0 !important; background: #fff !important; }
+  html.is-printing-list .iv-print-host { display: block; page: shopping; color: #000; background: #fff; font: 11pt / 1.4 Arial, Helvetica, sans-serif; }
+  .iv-print-host h1 { margin: 0 0 2mm; font: 700 20pt / 1.2 Arial, Helvetica, sans-serif; }
+  .iv-print-host p { margin: 0 0 1mm; font-size: 11pt; }
+  .iv-print-host .iv-pr-restaurant { font-size: 14pt; font-weight: 700; }
+  .iv-print-host .iv-pr-date { font-size: 12pt; }
+  .iv-print-host .iv-pr-used { margin-bottom: 5mm; }
+  .iv-print-host table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  .iv-print-host thead { display: table-header-group; }
+  .iv-print-host tr { break-inside: avoid; page-break-inside: avoid; }
+  .iv-print-host th, .iv-print-host td { font-size: 11pt; line-height: 1.35; color: #000; background: none; text-transform: none; letter-spacing: 0; }
+  .iv-print-host th { padding: 1.8mm 2mm; border-bottom: 0.75pt solid #555; text-align: left; font-weight: 700; }
+  .iv-print-host td { padding: 2mm 2mm; border-bottom: 0.5pt solid #bbb; vertical-align: middle; }
+  .iv-print-host .iv-pr-num { text-align: right; white-space: nowrap; }
+  .iv-print-host .iv-pr-box { width: 9mm; padding-right: 0; }
+  .iv-print-host .iv-pr-square { display: inline-block; width: 4.5mm; height: 4.5mm; border: 0.8pt solid #000; vertical-align: middle; }
+  .iv-print-host .iv-pr-total td { border-top: 0.75pt solid #555; border-bottom: 0; font-weight: 700; }
+  .iv-print-host .iv-pr-note { margin-top: 3mm; }
+  .iv-print-host .iv-pr-foot { margin-top: 5mm; color: #000; }
+  .iv-print-host .iv-pr-foot + .iv-pr-foot { margin-top: 1mm; }
+}
 .iv-ml-list { margin-top: 14px; }
 .iv-ml-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--iv-line); }
 .iv-ml-list li > div { min-width: 0; }

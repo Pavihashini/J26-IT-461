@@ -1,16 +1,14 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Info, Loader2, Search } from 'lucide-react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Download, Info, Loader2, Printer, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
-import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchaseCosts, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
+import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
+import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText } from '../data/shoppingList.js';
 import { MARKET_PRICES } from '../data/marketPrices.js';
 
-const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
 // Friendly names and units are for the screen only; the API always gets the original ingredient names.
-const isPiece = (unit) => unit === 'piece' || unit === 'pieces';
-const fieldUnit = (unit) => (isPiece(unit) ? 'pcs' : unit === 'loaf_450g' ? 'loaf' : unit === 'litre' ? 'L' : unit);
-const unitWord = (unit, amount) => (unit === 'loaf_450g' ? (Number(amount) === 1 ? 'loaf' : 'loaves') : fieldUnit(unit));
 const buyText = (name, amount, unit) => `${friendlyName(name)} ${quantity(amount)} ${unitWord(unit, amount)}`.trim();
 const MAX_CUSTOMERS = 100000;
 const BUY_STEP = 8;
@@ -19,11 +17,6 @@ const ASK_DELAY = 300;
 const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
 const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
 const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
-const rupees = (amount) => `Rs. ${Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 0 })}`;
-// From Rs. 100 up the price per unit has no decimals, below that two decimals.
-const unitPrice = (price) => `Rs. ${Number(price).toLocaleString('en-LK', Number(price) >= 100 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-const perUnit = (unit) => (unit === 'loaf_450g' ? 'loaf' : isPiece(unit) ? 'piece' : unit);
-const priceSource = { own: 'your last price', published: 'guide price', estimate: 'estimated price' };
 const itemStockText = (item) => `${stockNumber(item.stock)} ${item.unit === 'unit' ? 'pcs' : item.unit}`;
 
 const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
@@ -282,51 +275,114 @@ function CookView({ planner }) {
   </>;
 }
 
+// The hidden block that is printed. It is only shown while this list is being printed (see the print rules in the CSS).
+function PrintList({ list, printedRef }) {
+  return createPortal(<div className="iv-print-host" aria-hidden="true">
+    <h1>SmartPlate shopping list</h1>
+    <p className="iv-pr-restaurant">{list.restaurant}</p>
+    <p className="iv-pr-date">For {longDate(list.date)}</p>
+    <p className="iv-pr-used">Plan used: {list.summary}.</p>
+    <table>
+      <thead><tr><th className="iv-pr-box" /><th>Item</th><th className="iv-pr-num">Buy</th><th className="iv-pr-num">Price per unit</th><th className="iv-pr-num">Cost</th></tr></thead>
+      <tbody>
+        {list.rows.map((row) => <tr key={row.ingredient}>
+          <td className="iv-pr-box"><span className="iv-pr-square" /></td>
+          <td>{row.name}</td>
+          <td className="iv-pr-num">{quantity(row.amount)} {row.unitText}</td>
+          <td className="iv-pr-num">{row.price === null ? '–' : `${unitPrice(row.price)} per ${perUnit(row.unit)}`}</td>
+          <td className="iv-pr-num">{row.cost === null ? 'No price' : rupees(row.cost)}</td>
+        </tr>)}
+        <tr className="iv-pr-total"><td colSpan={4}>Total, about</td><td className="iv-pr-num">{list.priced > 0 ? rupees(list.total) : 'No price'}</td></tr>
+      </tbody>
+    </table>
+    {list.unpriced > 0 && <p className="iv-pr-note">{unpricedText(list.unpriced)}</p>}
+    <p className="iv-pr-foot">Amounts are predicted by a model tested on simulated data. Prices are your last prices or guide prices from October 2026. Check before you buy.</p>
+    <p className="iv-pr-foot">Printed on <span ref={printedRef} /></p>
+  </div>, document.body);
+}
+
 // What the trained model expects the kitchen to need, minus what is in stock. Everything comes from the saved plan.
 function BuyView({ planner }) {
-  const { result, options, showAllBuy, toggleAllBuy } = planner;
-  const rows = result.purchases
-    .map((item) => ({ ...item, label: friendlyName(item.ingredient) }))
-    .sort((a, b) => a.label.localeCompare(b.label));
+  const { result, options, showAllBuy, toggleAllBuy, changed } = planner;
+  // One list for the screen, the print and the file. It always has every item.
+  const list = useMemo(() => shoppingList(result), [result]);
+  const { rows } = list;
   const shown = showAllBuy ? rows : rows.slice(0, BUY_STEP);
-  const money = purchaseCosts(result.purchases, result.prices || {});
   const allShown = rows.length <= BUY_STEP || showAllBuy;
-  const parts = [money.own > 0 && `${rupees(money.own)} from your own prices`, money.guide > 0 && `${rupees(money.guide)} from guide prices`].filter(Boolean).join(', ');
+  const parts = [list.own > 0 && `${rupees(list.own)} from your own prices`, list.guide > 0 && `${rupees(list.guide)} from guide prices`].filter(Boolean).join(', ');
   const when = result.date === isoDaysFromNow(0) ? 'today' : result.date === isoDaysFromNow(1) ? 'tomorrow' : dateText(result.date);
-  const people = Number(result.customers).toLocaleString('en-LK');
-  const used = [`${people} ${result.customers === 1 ? 'customer' : 'customers'}`, result.weather && result.weather.toLowerCase(), result.holiday ? 'holiday or festival' : 'normal day'].filter(Boolean).join(', ');
   const customerPercent = result.customerError !== null && Number.isFinite(Number(result.customerError)) ? Math.round(Number(result.customerError)) : null;
   const r2 = Number(options.metrics?.R2);
   const score = options.metrics?.R2 !== undefined && options.metrics?.R2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
+  const printedRef = useRef(null);
+  const [downloaded, setDownloaded] = useState(false);
+  useEffect(() => { setDownloaded(false); }, [result]);
+  useEffect(() => {
+    if (!downloaded) return undefined;
+    const timer = setTimeout(() => setDownloaded(false), 6000);
+    return () => clearTimeout(timer);
+  }, [downloaded]);
+  // The print rules only apply while the html element has this class. It is removed afterwards, also when printing is cancelled.
+  useEffect(() => () => document.documentElement.classList.remove('is-printing-list'), []);
+
+  const printList = () => {
+    if (changed || rows.length === 0) return;
+    if (printedRef.current) printedRef.current.textContent = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const page = document.documentElement;
+    const finish = () => { page.classList.remove('is-printing-list'); window.removeEventListener('afterprint', finish); };
+    page.classList.add('is-printing-list');
+    window.addEventListener('afterprint', finish);
+    window.print();
+  };
+  const downloadList = () => {
+    if (changed || rows.length === 0) return;
+    const url = URL.createObjectURL(csvBlob(shoppingCsv(list)));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = csvFileName(list);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDownloaded(true);
+  };
   return <>
     <div className="iv-ml-head">
       <h2 className="iv-plan-h">Buy for {when}</h2>
       <span className="iv-pill is-low">Random Forest model</span>
     </div>
-    <p className="iv-plan-sub">Predicted for {result.restaurant}: {used}.</p>
+    <p className="iv-plan-sub">Predicted for {result.restaurant}: {list.summary}.</p>
     {rows.length > 0 && <div className="iv-ml-total">
-      <div className="iv-ml-total-main"><strong>Total to spend</strong>{money.total > 0 || money.unpriced < rows.length ? <b>about {rupees(money.total)}</b> : <b className="iv-ml-none">No prices</b>}</div>
+      <div className="iv-ml-total-main"><strong>Total to spend</strong>{list.priced > 0 ? <b>about {rupees(list.total)}</b> : <b className="iv-ml-none">No prices</b>}</div>
       {parts && <p>{parts}.</p>}
-      {money.unpriced > 0 && <p>{money.unpriced === 1 ? '1 item has no price and is not in this total.' : `${money.unpriced} items have no price and are not in this total.`}</p>}
+      {list.unpriced > 0 && <p>{unpricedText(list.unpriced)}</p>}
     </div>}
+    {rows.length > 0 && <div className="iv-list-actions">
+      <div className="iv-list-buttons">
+        <button type="button" className="iv-btn is-outline" onClick={printList} disabled={changed}><Printer size={18} aria-hidden="true" />Print list</button>
+        <button type="button" className="iv-btn is-outline" onClick={downloadList} disabled={changed}><Download size={18} aria-hidden="true" />Download</button>
+      </div>
+      {changed && <p className="iv-list-hint">Update the plan first.</p>}
+      <p className="iv-list-done" role="status">{downloaded ? 'Shopping list downloaded.' : ''}</p>
+    </div>}
+    {rows.length > 0 && <PrintList list={list} printedRef={printedRef} />}
     {rows.length === 0 ? <p className="iv-plan-none">You have enough of everything the model expects you to need.</p> : <ul className="iv-ml-list">
       {shown.map((item) => {
         const unit = (amount) => unitWord(item.unit, amount);
-        const need = item.in_stock + item.to_purchase;
-        const priced = money.costs[item.ingredient];
+        const need = item.inStock + item.amount;
         return <li key={item.ingredient}>
           <div>
-            <strong>{item.label}</strong>
-            <span>Need about {quantity(need)} {unit(need)}, have {item.in_stock > 0 ? `${quantity(item.in_stock)} ${unit(item.in_stock)}` : 'none'}</span>
-            {priced && <span className="iv-ml-price">{unitPrice(priced.price)} per {perUnit(item.unit)}, {priceSource[priced.source]}</span>}
+            <strong>{item.name}</strong>
+            <span>Need about {quantity(need)} {unit(need)}, have {item.inStock > 0 ? `${quantity(item.inStock)} ${unit(item.inStock)}` : 'none'}</span>
+            {item.price !== null && <span className="iv-ml-price">{unitPrice(item.price)} per {perUnit(item.unit)}, {priceSource[item.source]}</span>}
           </div>
           <div className="iv-ml-right">
-            <b>Buy {quantity(item.to_purchase)} {unit(item.to_purchase)}</b>
-            {priced ? <b className="iv-ml-cost">{rupees(priced.cost)}</b> : <b className="iv-ml-cost is-none">No price</b>}
+            <b>Buy {quantity(item.amount)} {item.unitText}</b>
+            {item.cost !== null ? <b className="iv-ml-cost">{rupees(item.cost)}</b> : <b className="iv-ml-cost is-none">No price</b>}
           </div>
         </li>;
       })}
-      {allShown && (money.total > 0 || money.unpriced < rows.length) && <li className="iv-ml-sum"><div><strong>Total</strong></div><div className="iv-ml-right"><b className="iv-ml-cost">{rupees(money.total)}</b></div></li>}
+      {allShown && list.priced > 0 && <li className="iv-ml-sum"><div><strong>Total</strong></div><div className="iv-ml-right"><b className="iv-ml-cost">{rupees(list.total)}</b></div></li>}
     </ul>}
     {rows.length > BUY_STEP && <button type="button" className="iv-btn is-outline iv-risk-more" aria-expanded={showAllBuy} onClick={toggleAllBuy}>{showAllBuy ? 'See fewer' : `See all ${rows.length}`}</button>}
     <div className="iv-sure">
