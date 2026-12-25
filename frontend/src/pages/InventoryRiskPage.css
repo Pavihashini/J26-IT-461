@@ -361,6 +361,32 @@ body:has(.iv-shell) { background: #fff; }
 .iv-buy li strong { display: block; font-size: 17px; line-height: 1.3; }
 .iv-buy li span { display: block; margin-top: 2px; font-size: 15px; line-height: 1.45; color: #4a3b12; overflow-wrap: anywhere; }
 
+/* Plan and buy: about the day, the card switch and the model list */
+.iv-plan-day { margin-bottom: 32px; padding: 20px 22px 22px; border-radius: 18px; background: var(--iv-grey); }
+.iv-plan-day h2 { font: 700 20px / 1.25 var(--iv-display); }
+.iv-plan-day > p { margin-top: 2px; font-size: 15.5px; line-height: 1.45; color: var(--iv-muted); }
+.iv-day-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-top: 16px; }
+.iv-day-field { min-width: 0; }
+.iv-day-field label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }
+.iv-day-field input, .iv-day-field select { width: 100%; height: 44px; padding: 0 12px; border: 1.5px solid var(--iv-field); border-radius: 10px; background: #fff; color: var(--iv-ink); font-size: 16px; }
+.iv-day-field input { -moz-appearance: textfield; appearance: textfield; }
+.iv-day-field input::-webkit-outer-spin-button, .iv-day-field input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
+.iv-day-field input:focus, .iv-day-field select:focus { outline: 3px solid rgba(42, 122, 79, .25); outline-offset: 0; border-color: var(--iv-leaf); }
+.iv-day-field input[aria-invalid='true'] { border-color: var(--iv-red); }
+.iv-day-err { margin-top: 6px; font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--iv-dark-red); }
+.iv-day-select { position: relative; display: block; }
+.iv-day-select select { padding-right: 40px; text-overflow: ellipsis; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.iv-day-select svg { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none; color: var(--iv-ink); }
+
+.iv-plan-switch { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.iv-ml-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.iv-ml-list { margin-top: 14px; }
+.iv-ml-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--iv-line); }
+.iv-ml-list li > div { min-width: 0; }
+.iv-ml-list strong { display: block; font-size: 17px; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; }
+.iv-ml-list span { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.4; color: var(--iv-muted); }
+.iv-ml-list b { flex: 0 0 auto; font-size: 17px; font-weight: 700; text-align: right; }
+
 /* ---------- Cost and savings ---------- */
 .iv-seg { display: flex; flex: 0 0 auto; gap: 4px; margin-left: auto; padding: 5px; border-radius: 14px; background: #1e4d39; }
 .iv-seg button { height: 40px; padding: 0 16px; border: 0; border-radius: 10px; background: transparent; color: #cfe5d7; font-size: 16px; font-weight: 600; white-space: nowrap; cursor: pointer; }
@@ -488,9 +514,9 @@ body:has(.iv-shell) { background: #fff; }
 .iv-risk-list span { display: block; margin-top: 1px; font-size: 14.5px; line-height: 1.4; color: var(--iv-muted); }
 .iv-risk-list b { flex: 0 0 auto; font-size: 17px; font-weight: 700; white-space: nowrap; }
 .iv-risk-more { width: 100%; margin-top: 14px; min-height: 48px; font-size: 16px; }
-.iv-save-real { margin-top: 24px; padding: 18px 20px 20px; border-radius: 14px; background: var(--iv-grey); }
-.iv-save-real strong { display: block; font: 700 18px / 1.3 var(--iv-display); }
-.iv-save-real p { margin-top: 6px; font-size: 15.5px; line-height: 1.5; color: var(--iv-muted); }
+.iv-save-real, .iv-sure { margin-top: 24px; padding: 18px 20px 20px; border-radius: 14px; background: var(--iv-grey); }
+.iv-save-real strong, .iv-sure strong { display: block; font: 700 18px / 1.3 var(--iv-display); }
+.iv-save-real p, .iv-sure p { margin-top: 6px; font-size: 15.5px; line-height: 1.5; color: var(--iv-muted); }
 
 @container iv-cost (max-width: 759px) {
   .iv-cost-top { grid-template-columns: minmax(0, 1fr); }
@@ -587,6 +613,8 @@ body:has(.iv-shell) { background: #fff; }
   .iv-search { flex: 1 1 auto; width: auto; }
   .iv-grid, .iv-dish-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 8px; }
   .iv-plan-grid { grid-template-columns: minmax(0, 1fr); }
+  .iv-day-fields { grid-template-columns: minmax(0, 1fr); }
+  .iv-plan-day { padding: 18px 16px 20px; }
   .iv-plan-big, .iv-planhero-text h1.iv-plan-title { font-size: 52px; }
   .iv-planhero-main { flex-direction: column; align-items: flex-start; gap: 6px; padding-top: 10px; }
   .iv-planhero-text h1 { font-size: 24px; }
