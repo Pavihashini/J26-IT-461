@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Info, Loader2, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
-import { fetchForecastOptions, fetchStockPlan } from '../services/api.js';
+import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
 
 const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
@@ -13,6 +13,8 @@ const unitWord = (unit, amount) => (unit === 'loaf_450g' ? (Number(amount) === 1
 const buyText = (name, amount, unit) => `${friendlyName(name)} ${quantity(amount)} ${unitWord(unit, amount)}`.trim();
 const MAX_CUSTOMERS = 100000;
 const BUY_STEP = 8;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ASK_DELAY = 300;
 
 const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
 function planDateLine(iso) {
@@ -25,13 +27,15 @@ function Note({ tone = 'info', children }) {
 }
 
 // All planner state lives here (the page owns it) so the hero, the ingredient list and the card agree and nothing is lost when switching tabs.
-export function usePlanner(selectedDate, enabled) {
+export function usePlanner(selectedDate, enabled, setSelectedDate) {
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState('');
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [restaurant, setRestaurant] = useState('');
   const [isHoliday, setIsHoliday] = useState(false);
-  const [customers, setCustomers] = useState('200');
+  const [customers, setCustomers] = useState('');
+  const [customerMode, setCustomerMode] = useState('auto');
+  const [suggestion, setSuggestion] = useState({ status: 'idle' });
   const [weather, setWeather] = useState('');
   const [view, setView] = useState('cook');
   const [showAllBuy, setShowAllBuy] = useState(false);
@@ -43,6 +47,8 @@ export function usePlanner(selectedDate, enabled) {
   const started = useRef(false);
   const running = useRef(false);
   const mounted = useRef(true);
+  const modeRef = useRef('auto');
+  modeRef.current = customerMode;
   useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
   const loadOptions = useCallback(() => {
@@ -75,7 +81,30 @@ export function usePlanner(selectedDate, enabled) {
     return payload;
   }, [stock]);
   const customersOk = /^\d+$/.test(customers.trim()) && Number(customers) <= MAX_CUSTOMERS;
-  const canRun = Boolean(restaurant) && customersOk;
+  const validDate = ISO_DATE.test(selectedDate || '');
+  const waiting = customerMode === 'auto' && suggestion.status === 'loading';
+  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting;
+
+  // Asks the customer model for the chosen restaurant, date, weather and holiday. Late answers from older choices are ignored.
+  useEffect(() => {
+    if (!enabled || !options || !restaurant || !validDate) return undefined;
+    let stale = false;
+    setSuggestion({ status: 'loading' });
+    const timer = setTimeout(() => {
+      fetchCustomerSuggestion({ restaurant_name: restaurant, forecast_date: selectedDate, weather, is_holiday: isHoliday })
+        .then((data) => {
+          if (stale || !mounted.current) return;
+          setSuggestion({ status: 'ready', value: data.customers, errorPercent: data.average_error_percent, date: selectedDate });
+          if (modeRef.current === 'auto') setCustomers(String(data.customers));
+        })
+        .catch(() => {
+          if (stale || !mounted.current) return;
+          setSuggestion({ status: 'error' });
+          if (modeRef.current === 'auto') setCustomers('');
+        });
+    }, ASK_DELAY);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [enabled, options, restaurant, selectedDate, weather, isHoliday, validDate]);
   const keyOf = (payloadStock, name, holiday, people, sky) => JSON.stringify({ restaurant: name, holiday, people, sky, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
   const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather);
   const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
@@ -86,7 +115,7 @@ export function usePlanner(selectedDate, enabled) {
     setLoading(true);
     setError('');
     const key = currentKey;
-    const used = { restaurant, customers: Number(customers), weather, holiday: isHoliday };
+    const used = { restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
       const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, stock: stockPayload };
       if (weather) body.weather = weather;
@@ -102,9 +131,12 @@ export function usePlanner(selectedDate, enabled) {
     }
   };
 
+  const typeCustomers = (value) => { setCustomerMode('own'); setCustomers(value); };
+  const usePrediction = () => { if (suggestion.status === 'ready') { setCustomerMode('auto'); setCustomers(String(suggestion.value)); } };
+  const setDate = (value) => { if (setSelectedDate && ISO_DATE.test(value) && value >= isoDaysFromNow(0)) setSelectedDate(value); };
   const setAmount = (name, value) => setStock((previous) => ({ ...previous, [name]: value }));
   const hasTyped = Object.values(stock).some((value) => value !== '');
-  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers, customersOk, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, setAmount, clearAmounts: () => setStock({}), hasTyped, query, setQuery, result, loading, error, changed, update };
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, setAmount, clearAmounts: () => setStock({}), hasTyped, query, setQuery, result, loading, error, changed, update };
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -129,6 +161,25 @@ export function PlanHero({ planner, onUpdate }) {
     </div>}
     {!options && optionsLoading && !optionsError && <p className="iv-plan-wait" role="status"><Loader2 size={16} className="spin" aria-hidden="true" /> Loading ingredients…</p>}
   </div>;
+}
+
+/* ---------------------------------------------------- expected customers note */
+function CustomersNote({ planner }) {
+  const { customers, customersOk, customerMode, suggestion } = planner;
+  const auto = customerMode === 'auto';
+  const failText = 'Could not predict. Type how many customers you expect.';
+  const invalidText = `Enter a whole number from 0 to ${MAX_CUSTOMERS}.`;
+  const ready = suggestion.status === 'ready';
+  const use = !auto && ready && <button type="button" className="iv-link iv-day-use" onClick={planner.usePrediction}>Use prediction</button>;
+  let body;
+  if (!customersOk && customers.trim() !== '') body = <span className="iv-day-err" role="alert">{invalidText}</span>;
+  else if (auto && suggestion.status === 'loading') body = <span className="iv-day-hint" role="status">Predicting…</span>;
+  else if (suggestion.status === 'error') body = <span className={customersOk ? 'iv-day-hint' : 'iv-day-err'}>{failText}</span>;
+  else if (!customersOk) body = <span className="iv-day-err" role="alert">{invalidText}{ready && !auto ? ` Model says ${suggestion.value}.` : ''}</span>;
+  else if (auto && ready) body = <span className="iv-day-hint">Predicted by the model for {dateText(suggestion.date)}.</span>;
+  else if (!auto && ready) body = <span className="iv-day-hint">Your number. Model says {suggestion.value}.</span>;
+  else if (!auto) body = <span className="iv-day-hint">Your number.</span>;
+  return <p id="iv-plan-customers-note" className="iv-day-note" aria-live="polite">{body}{use && <> {use}</>}</p>;
 }
 
 /* ------------------------------------------------------------------ card */
@@ -169,6 +220,7 @@ function BuyView({ planner }) {
   const when = result.date === isoDaysFromNow(0) ? 'today' : result.date === isoDaysFromNow(1) ? 'tomorrow' : dateText(result.date);
   const people = Number(result.customers).toLocaleString('en-LK');
   const used = [`${people} ${result.customers === 1 ? 'customer' : 'customers'}`, result.weather && result.weather.toLowerCase(), result.holiday ? 'holiday or festival' : 'normal day'].filter(Boolean).join(', ');
+  const customerPercent = result.customerError !== null && Number.isFinite(Number(result.customerError)) ? Math.round(Number(result.customerError)) : null;
   const r2 = Number(options.metrics?.R2);
   const score = options.metrics?.R2 !== undefined && options.metrics?.R2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
   return <>
@@ -194,6 +246,7 @@ function BuyView({ planner }) {
     <div className="iv-sure">
       <strong>How sure is this?</strong>
       <p>The model was tested on simulated data{score}. Real results can be different.</p>
+      {result.autoCustomers && <p>The customer number comes from a Ridge Regression model.{customerPercent !== null ? ` On test days it was wrong by about ${customerPercent}% on average, using simulated data.` : ' It was tested on simulated data.'}</p>}
     </div>
   </>;
 }
@@ -250,9 +303,13 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
           <p>The model uses this to predict what you will need.</p>
           <div className="iv-day-fields">
             <div className="iv-day-field">
+              <label htmlFor="iv-plan-date">Date</label>
+              <input id="iv-plan-date" type="date" min={isoDaysFromNow(0)} value={planner.date} onChange={(event) => planner.setDate(event.target.value)} />
+            </div>
+            <div className="iv-day-field">
               <label htmlFor="iv-plan-customers">Expected customers</label>
-              <input id="iv-plan-customers" type="number" inputMode="numeric" min="0" max={MAX_CUSTOMERS} step="1" value={planner.customers} onChange={(event) => planner.setCustomers(event.target.value)} onKeyDown={onCustomersKey} aria-invalid={!planner.customersOk} aria-describedby={planner.customersOk ? undefined : 'iv-plan-customers-err'} />
-              {!planner.customersOk && <p id="iv-plan-customers-err" className="iv-day-err" role="alert">Enter a whole number from 0 to {MAX_CUSTOMERS}.</p>}
+              <input id="iv-plan-customers" type="number" inputMode="numeric" min="0" max={MAX_CUSTOMERS} step="1" value={planner.customers} onChange={(event) => planner.setCustomers(event.target.value)} onKeyDown={onCustomersKey} aria-invalid={!planner.customersOk && planner.customers.trim() !== ''} aria-describedby="iv-plan-customers-note" />
+              <CustomersNote planner={planner} />
             </div>
             {options.weather?.length > 0 && <div className="iv-day-field">
               <label htmlFor="iv-plan-weather">Weather</label>

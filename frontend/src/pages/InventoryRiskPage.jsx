@@ -1114,7 +1114,7 @@ function CostTab({ active, isWide, cost, itemsById, change }) {
 
 
 /* ------------------------------------------------------------------- page */
-export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpenForecast }) {
+export default function InventoryRiskPage({ selectedDate, setSelectedDate, user, onLogout, onOpenForecast }) {
   const [tab, setTab] = useState('risk');
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -1208,7 +1208,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
   const costHeroOn = tab === 'cost';
   const heroOverridden = cookHeroOn || planHeroOn || costHeroOn;
   const cost = useCostReport(version, visited.current.has('cost'));
-  const planner = usePlanner(selectedDate, visited.current.has('plan'));
+  const planner = usePlanner(selectedDate, visited.current.has('plan'), setSelectedDate);
   const runPlan = async () => {
     const ok = await planner.update();
     if (ok && !isWide) {

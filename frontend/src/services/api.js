@@ -109,6 +109,12 @@ export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
 }
 
+export function fetchCustomerSuggestion({ restaurant_name, forecast_date, weather, is_holiday }) {
+  const params = new URLSearchParams({ restaurant_name, forecast_date, is_holiday: String(Boolean(is_holiday)) });
+  if (weather) params.set('weather', weather);
+  return requestJson(`/api/forecast/customers?${params}`);
+}
+
 export function fetchConsumptionForecast(payload) {
   return requestJson('/api/forecast/consumption', {
     method: 'POST',

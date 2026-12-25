@@ -84,7 +84,7 @@ function Dashboard({ user, onLogout }) {
 
         {user.role === 'admin' && <>
           <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} /></div>
-          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} /></div>
+          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} /></div>
         </>}
         {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}
       </div>

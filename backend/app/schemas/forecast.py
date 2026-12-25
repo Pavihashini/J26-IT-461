@@ -81,3 +81,11 @@ class StockPlanResponse(BaseModel):
     forecast_date: date
     purchases: list[PurchaseItem]
     dishes: list[DishAvailability]
+
+
+class CustomerSuggestion(BaseModel):
+    customers: int
+    day_of_week: str
+    model: str
+    average_error_percent: float | None = None
+    warning: str

@@ -1,13 +1,16 @@
 import json
+from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
 
 from app.api.deps import require_admin
 
 from app.ml import consumption_model as model
+from app.ml import customer_model
 from app.schemas.forecast import (
     ConsumptionForecastRequest,
     ConsumptionForecastResponse,
+    CustomerSuggestion,
     ForecastOptions,
     IngredientForecast,
     IngredientOption,
@@ -127,4 +130,26 @@ def stock_plan(request: StockPlanRequest) -> StockPlanResponse:
         forecast_date=request.forecast_date,
         purchases=[item for item in purchases if item.to_purchase > 0],
         dishes=menu_planner.dish_availability(request.stock, {name: model.unit_for(name) for name in names}),
+    )
+
+
+@router.get("/customers", response_model=CustomerSuggestion)
+def suggest_customers(restaurant_name: str, forecast_date: date, weather: str = "Sunny", is_holiday: bool = False) -> CustomerSuggestion:
+    """Expected customers for one restaurant and day, from a Ridge Regression trained on daily customer counts."""
+    if restaurant_name not in model.RESTAURANT_DISTRICTS:
+        raise HTTPException(status_code=422, detail="Unknown restaurant.")
+    if weather not in model.WEATHER_OPTIONS:
+        raise HTTPException(status_code=422, detail="Unknown weather value.")
+    try:
+        customers = customer_model.predict_customers(restaurant_name, forecast_date, weather, is_holiday)
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:  # unreadable or incompatible model file
+        raise HTTPException(status_code=503, detail="The customer prediction model could not be loaded.") from error
+    return CustomerSuggestion(
+        customers=customers,
+        day_of_week=customer_model.WEEKDAYS[forecast_date.weekday()],
+        model=customer_model.MODEL_NAME,
+        average_error_percent=customer_model.average_error_percent(),
+        warning=customer_model.WARNING,
     )
