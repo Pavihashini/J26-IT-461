@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, LogOut, Package, PackageX, Pencil, Plus, Search, ShieldAlert, Trash2, TrendingDown, Truck, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, LogOut, Minus, Package, PackageX, Pencil, Plus, Search, ShieldAlert, Trash2, TrendingDown, Truck, X } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
 import StockPlannerPanel from '../components/StockPlannerPanel.jsx';
 import { Notice, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
+import { restaurantMenu, menuCategories } from '../data/restaurantMenu.js';
+import { Plate } from './HomePage.jsx';
 import './InventoryRiskPage.css';
 
 const periodOptions = [
@@ -42,7 +44,7 @@ const levelOf = (item) => {
   return level === 'high' || level === 'medium' ? level : 'low';
 };
 const quantityText = (value) => Number(round(value)).toLocaleString('en-LK', { maximumFractionDigits: 2 });
-const unitText = (unit, value) => (unit === 'unit' ? (round(value) === 1 ? 'unit' : 'units') : unit);
+const unitText = (unit, value) => (unit === 'unit' || unit === 'units' ? (round(value) === 1 ? 'unit' : 'units') : unit);
 const withUnit = (value, unit) => `${quantityText(value)} ${unitText(unit, value)}`;
 const shortDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—');
 const initialsOf = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'U';
@@ -320,10 +322,6 @@ function WasteForm({ item, onSave, onClose }) {
 }
 
 /* ------------------------------------------------------- small building blocks */
-function Section({ title, subtitle, children }) {
-  return <section className="iv-section"><h2>{title}</h2>{subtitle && <p className="iv-sub">{subtitle}</p>}{children}</section>;
-}
-
 function Callout({ tone = 'info', children }) {
   return <div className={`iv-callout is-${tone}`}><Info size={16} aria-hidden="true" /><span>{children}</span></div>;
 }
@@ -508,6 +506,7 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
     const dish = dishState.list.find((entry) => entry.recipe.some((line) => line.ingredient_id === item.id && line.ingredient_active));
     if (!dish) return setCookNote(`No dish uses ${item.name} yet.`);
     setCookNote('');
+    setDetailOpen(false);
     return onOpenCook(dish.id);
   };
 
@@ -593,79 +592,221 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
 }
 
 /* --------------------------------------------------------------- cook tab */
-// Cooking a dish deducts its recipe ingredients (per portion x portions) from unexpired stock, first-expiring batch first.
-function CookDishPanel({ items, dishState, dishId, setDishId, onCook }) {
-  const dishes = dishState.list;
-  const [portions, setPortions] = useState('10');
-  const [overrides, setOverrides] = useState({});
-  const [message, setMessage] = useState('');
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
+const menuByName = new Map(restaurantMenu.map((entry) => [entry.name.trim().toLowerCase(), entry]));
+const menuFor = (dish) => menuByName.get(String(dish.name).trim().toLowerCase());
+const usableOf = (item) => round(item.batches.filter((batch) => !batch.expired).reduce((sum, batch) => sum + batch.quantity_remaining, 0));
+const unitLabel = (unit) => (unit === 'unit' || unit === 'units' ? 'units' : unit);
+const portionWord = (count) => (count === 1 ? 'portion' : 'portions');
+const COOK_FIRST_ROWS = 12;
 
-  const dish = dishes.find((entry) => entry.id === dishId) || dishes[0];
-  const activeDishId = dish?.id;
-  useEffect(() => { setOverrides({}); setMessage(''); setError(''); }, [activeDishId]);
-
-  const itemList = items || [];
-  const portionCount = Math.max(0, Number(portions) || 0);
-  const lines = (dish?.recipe || []).map((line) => {
-    const item = line.ingredient_active ? itemList.find((entry) => entry.id === line.ingredient_id) : undefined;
-    const raw = overrides[line.ingredient_id];
-    const needed = raw !== undefined ? Math.max(0, Number(raw) || 0) : round(convertUnit(line.quantity_per_portion * portionCount, line.unit, line.ingredient_unit));
-    const usable = item ? round(item.batches.filter((batch) => !batch.expired).reduce((sum, batch) => sum + batch.quantity_remaining, 0)) : 0;
-    return { ...line, item, needed, usable, input: raw !== undefined ? raw : String(needed) };
-  });
-  const missing = items ? lines.filter((line) => !line.item) : [];
-  const short = lines.filter((line) => line.item && line.needed > line.usable);
-  const canCook = Boolean(items) && !busy && portionCount > 0 && missing.length === 0 && short.length === 0 && lines.some((line) => line.needed > 0);
-
-  const cook = async () => {
-    setBusy(true);
-    setError('');
-    setMessage('');
-    try {
-      const result = await onCook(dish.id, { portions: portionCount, quantities: lines.map((line) => ({ ingredient_id: line.ingredient_id, quantity: line.needed })) });
-      setMessage(`${portionCount} × ${result.dish_name} cooked. ${result.usage.map((entry) => `${entry.ingredient_name} ${round(entry.stock_before)} → ${round(entry.stock_after)} ${entry.unit}`).join(' · ')}`);
-      setOverrides({});
-    } catch (failure) {
-      setError(failure.message);
-    } finally {
-      setBusy(false);
+// One ingredient per row: a recipe that lists an ingredient twice has its amounts added together (converted to the ingredient's own unit).
+function recipeNeeds(dish) {
+  const needs = new Map();
+  for (const line of dish.recipe || []) {
+    const perPortion = convertUnit(line.quantity_per_portion, line.unit, line.ingredient_unit);
+    const existing = needs.get(line.ingredient_id);
+    if (existing) {
+      existing.perPortion += perPortion;
+      existing.active = existing.active && line.ingredient_active;
+    } else {
+      needs.set(line.ingredient_id, { id: line.ingredient_id, name: line.ingredient_name, unit: line.ingredient_unit, active: line.ingredient_active, perPortion });
     }
+  }
+  return [...needs.values()];
+}
+
+// "Enough for": the smallest (usable stock / amount per portion) across the recipe, rounded down. The ingredient that gives it runs out first.
+function capacity(needs, itemsById) {
+  let max = Infinity;
+  let limiting = null;
+  for (const need of needs) {
+    const item = need.active ? itemsById.get(need.id) : undefined;
+    let count = 0;
+    if (item) {
+      if (need.perPortion <= 0) continue;
+      count = Math.floor(usableOf(item) / need.perPortion + 1e-9);
+    }
+    if (count < max) {
+      max = count;
+      limiting = { name: need.name, missing: !item };
+    }
+  }
+  return { max: Number.isFinite(max) ? max : 0, limiting };
+}
+
+function buildDishInfos(dishes, itemsById) {
+  return dishes.map((dish) => {
+    const needs = recipeNeeds(dish);
+    return { dish, needs, menu: menuFor(dish), cap: itemsById ? capacity(needs, itemsById) : null };
+  });
+}
+
+function buildLines(info, itemsById, portionCount, overrides) {
+  return info.needs.map((need) => {
+    const item = need.active ? itemsById.get(need.id) : undefined;
+    const raw = overrides[need.id];
+    const needed = raw !== undefined ? Math.max(0, Number(raw) || 0) : round(need.perPortion * portionCount);
+    const usable = item ? usableOf(item) : 0;
+    return { ...need, item, needed, usable, expired: item ? round(item.stock - usable) : 0, after: item ? round(usable - needed) : null, input: raw !== undefined ? raw : String(needed) };
+  });
+}
+
+// Round dish photo inside a progress ring; dishes without a photo get a chef hat.
+function DishRing({ menu, size, thickness, gap, ring, color }) {
+  if (menu?.image) return <Plate src={menu.image} size={size} ring={ring} thickness={thickness} gap={gap} color={color} />;
+  const radius = (size - thickness) / 2;
+  const centre = size / 2;
+  const inset = ((thickness + gap) / size) * 100;
+  return <div className="hp-plate">
+    <svg className="hp-plate-ring" viewBox={`0 0 ${size} ${size}`} aria-hidden="true" focusable="false">
+      <circle cx={centre} cy={centre} r={radius} fill="none" stroke="#dbe3de" strokeWidth={thickness} />
+      {ring > 0 && <circle cx={centre} cy={centre} r={radius} fill="none" stroke={color} strokeWidth={thickness} strokeLinecap="round" pathLength="100" strokeDasharray={`${ring * 100} 100`} transform={`rotate(-90 ${centre} ${centre})`} />}
+    </svg>
+    <span className="iv-plate-fallback" style={{ top: `${inset}%`, left: `${inset}%`, width: `${100 - 2 * inset}%`, height: `${100 - 2 * inset}%` }}><ChefHat size={Math.round(size * 0.3)} aria-hidden="true" /></span>
+  </div>;
+}
+
+function CookHero({ info, portionCount, onPortions }) {
+  const { max, limiting } = info.cap;
+  const dishName = info.dish.name.toLowerCase();
+  let sub;
+  if (max === 0) sub = limiting ? `You cannot cook this yet: ${limiting.name} ${limiting.missing ? 'is not in the inventory list' : 'is finished'}.` : 'This dish has no ingredients to cook with.';
+  else if (portionCount > max) sub = `Your stock is enough for only ${max}.`;
+  else sub = `You have enough stock for up to ${max}.`;
+  const shown = Math.min(portionCount, max);
+  return <div className="iv-cookhero">
+    <div className="iv-cookhero-main">
+      <p className="iv-portions-big">{portionCount}</p>
+      <div className="iv-cookhero-text">
+        <h1>{portionWord(portionCount)} of {dishName}</h1>
+        <p>{sub}</p>
+      </div>
+    </div>
+    <input className="iv-slider" type="range" min={0} max={max} step={1} value={shown} disabled={max === 0} onChange={(event) => onPortions(event.target.value)} aria-label="Portions" style={{ '--iv-ratio': max > 0 ? shown / max : 0 }} />
+    <div className="iv-slider-labels"><span>0</span><span>{max} {portionWord(max)}{limiting ? ` before ${limiting.name.toLowerCase()} run out` : ''}</span></div>
+  </div>;
+}
+
+function CookCard({ info, itemsById, portionCount, cook }) {
+  const { dish, needs, menu, cap } = info;
+  const lines = buildLines(info, itemsById, portionCount, cook.overrides);
+  const missing = lines.filter((line) => !line.item);
+  const short = lines.filter((line) => line.item && line.needed > line.usable);
+  const canCook = !cook.busy && portionCount > 0 && missing.length === 0 && short.length === 0 && lines.some((line) => line.needed > 0);
+  const fits = portionCount <= cap.max;
+  const ring = !fits ? 1 : cap.max > 0 ? portionCount / cap.max : 0;
+  const step = (change) => cook.setPortions(String(Math.max(0, portionCount + change)));
+  const onType = (event) => {
+    const raw = event.target.value;
+    const whole = Math.floor(Number(raw));
+    cook.setPortions(raw === '' ? '' : Number.isFinite(whole) ? String(Math.max(0, whole)) : '0');
   };
 
-  return <Section title="Cook a dish · auto-update stock" subtitle="Choose a dish and the number of portions. The recipe quantities are deducted from unexpired stock, first-expiring batch first.">
-    {dishState.loading && !dishState.error && <Callout><span role="status">Loading dishes…</span></Callout>}
-    {dishState.error && <Callout tone="warning">{dishState.error}</Callout>}
-    {!dishState.loading && !dishState.error && dishes.length === 0 && <Callout>No dishes are set up yet. Load the demo dishes with “python seed_inventory.py”.</Callout>}
-    {dish && <>
-      <div className="iv-cook-controls">
-        <label><span>Dish</span><select value={dish.id} onChange={(event) => setDishId(Number(event.target.value))}>{dishes.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
-        <label><span>Portions</span><input type="number" min="1" step="1" value={portions} onChange={(event) => { setPortions(event.target.value); setOverrides({}); setMessage(''); setError(''); }} /></label>
-        <button type="button" className="iv-btn is-forest" disabled={!canCook} onClick={cook}><ChefHat size={17} aria-hidden="true" /> Cook &amp; deduct stock</button>
+  return <div className="iv-cookcard">
+    <div className="iv-cook-top">
+      <div className="iv-cook-photo"><DishRing menu={menu} size={104} thickness={7} gap={3} ring={ring} color={fits ? '#f2b632' : '#c43a2c'} /></div>
+      <div>
+        <h2>{dish.name}</h2>
+        <p>{needs.length} ingredient{needs.length === 1 ? '' : 's'}</p>
       </div>
-      <div className="iv-table-wrap">
-        <table className="iv-table">
-          <thead><tr><th>Ingredient</th><th>Needed (editable)</th><th>Unexpired stock</th><th>After cooking</th></tr></thead>
-          <tbody>{lines.map((line) => {
-            const after = line.item ? round(line.usable - line.needed) : null;
-            const isShort = line.item && after < 0;
-            const expiredStock = line.item ? round(line.item.stock - line.usable) : 0;
-            return <tr key={line.ingredient_id}>
-              <td><strong>{line.ingredient_name}</strong>{items && !line.item && <small>Not in the inventory list</small>}</td>
-              <td><input className="iv-cell-input" type="number" min="0" step="any" aria-label={`Quantity of ${line.ingredient_name} needed`} value={line.input} onChange={(event) => { setOverrides((previous) => ({ ...previous, [line.ingredient_id]: event.target.value })); setMessage(''); setError(''); }} /> <span className="iv-unit">{line.ingredient_unit}</span></td>
-              <td>{line.item ? <>{line.usable} <span className="iv-unit">{line.ingredient_unit}</span>{expiredStock > 0 && <small>+ {expiredStock} expired, not used</small>}</> : '—'}</td>
-              <td>{line.item ? <strong className={isShort ? 'is-short' : ''}>{isShort ? `Short by ${round(-after)}` : after} <span className="iv-unit">{line.ingredient_unit}</span></strong> : '—'}</td>
-            </tr>;
-          })}</tbody>
-        </table>
+    </div>
+
+    <div className="iv-portions-row">
+      <label htmlFor="iv-cook-portions">Portions</label>
+      <div className="iv-stepper">
+        <button type="button" className="iv-step" onClick={() => step(-1)} disabled={portionCount <= 0} aria-label="One portion fewer"><Minus size={18} aria-hidden="true" /></button>
+        <input id="iv-cook-portions" type="number" inputMode="numeric" min="0" step="1" value={cook.portions} onChange={onType} onBlur={() => { if (cook.portions !== String(portionCount)) cook.setPortions(String(portionCount)); }} />
+        <button type="button" className="iv-step" onClick={() => step(1)} aria-label="One portion more"><Plus size={18} aria-hidden="true" /></button>
       </div>
-      {missing.length > 0 && <Callout tone="warning">{missing.map((line) => line.ingredient_name).join(', ')} {missing.length === 1 ? 'is' : 'are'} not in the inventory list, so this dish cannot be cooked until {missing.length === 1 ? 'it is' : 'they are'} added again.</Callout>}
-      {short.length > 0 && <Callout tone="warning">Not enough unexpired stock for {short.map((line) => line.ingredient_name).join(', ')}. Lower the portions or restock first.</Callout>}
-      {error && <Callout tone="warning">{error}</Callout>}
-      {message && <Callout>{message}</Callout>}
-    </>}
-  </Section>;
+    </div>
+
+    <div className="iv-cook-head" aria-hidden="true"><span>Ingredient</span><span>Use</span><span>Stock after</span></div>
+    <ul className="iv-cook-list">
+      {lines.map((line) => {
+        const isShort = line.item && line.needed > line.usable;
+        return <li key={line.id} className="iv-cook-row">
+          <div className="iv-cook-name">
+            <strong>{line.name}</strong>
+            {line.item ? <small>Have {withUnit(line.usable, line.unit)}</small> : <small>Not in the inventory list</small>}
+            {line.expired > 0 && <small>+ {withUnit(line.expired, line.unit)} expired, not used</small>}
+          </div>
+          <label className={`iv-amount-field${isShort ? ' is-short' : ''}`}>
+            <input type="number" min="0" step="any" aria-label={`Quantity of ${line.name} needed`} value={line.input} onChange={(event) => cook.setOverride(line.id, event.target.value)} />
+            <span>{unitLabel(line.unit)}</span>
+          </label>
+          <div className={`iv-after${isShort ? ' is-short' : ''}`}>{!line.item ? '—' : isShort ? `Short by ${withUnit(round(line.needed - line.usable), line.unit)}` : withUnit(line.after, line.unit)}</div>
+        </li>;
+      })}
+    </ul>
+    {Object.keys(cook.overrides).length > 0 && <button type="button" className="iv-link iv-reset" onClick={cook.resetOverrides}>Reset amounts</button>}
+
+    <div className="iv-cook-notes">
+      {missing.length > 0 && <Callout tone="warning">{missing.map((line) => line.name).join(', ')} {missing.length === 1 ? 'is' : 'are'} not in the inventory list, so this dish cannot be cooked until {missing.length === 1 ? 'it is' : 'they are'} added again.</Callout>}
+      {short.length > 0 && <Callout tone="warning">Not enough unexpired stock for {short.map((line) => line.name).join(', ')}. Lower the portions or restock first.</Callout>}
+      {cook.error && <Callout tone="warning">{cook.error}</Callout>}
+      {cook.message && <Callout>{cook.message}</Callout>}
+    </div>
+
+    <button type="button" className="iv-btn is-yellow iv-cook-btn" disabled={!canCook} onClick={() => cook.run(info, lines, portionCount)}><ChefHat size={20} aria-hidden="true" /> {cook.busy ? 'Updating stock…' : 'Cook and update stock'}</button>
+    <p className="iv-cook-foot">First to expire is used first.</p>
+  </div>;
+}
+
+function CookTab({ active, isWide, dishState, infos, activeInfo, itemsById, portionCount, cook }) {
+  const [category, setCategory] = useState('All');
+  const [showAll, setShowAll] = useState(false);
+  const categories = menuCategories.filter((name) => infos.some((info) => info.menu?.category === name));
+  const filtered = category === 'All' ? infos : infos.filter((info) => info.menu?.category === category);
+  const chosenIndex = activeInfo ? filtered.findIndex((info) => info.dish.id === activeInfo.dish.id) : -1;
+  const expanded = showAll || chosenIndex >= COOK_FIRST_ROWS;
+  const shown = expanded ? filtered : filtered.slice(0, COOK_FIRST_ROWS);
+  const ready = Boolean(itemsById) && infos.length > 0 && activeInfo;
+
+  const choose = (info) => {
+    cook.chooseDish(info.dish.id);
+    if (!isWide) cook.openCard();
+  };
+
+  return <>
+    <div className="iv-content is-risk" role="tabpanel" id="iv-panel-cook" aria-labelledby="iv-tab-cook" hidden={!active}>
+      {dishState.loading && !dishState.error && <Callout><span role="status">Loading dishes…</span></Callout>}
+      {dishState.error && <Callout tone="warning">{dishState.error}</Callout>}
+      {!dishState.loading && !dishState.error && infos.length === 0 && <Callout>No dishes are set up yet. Load the demo dishes with “python seed_inventory.py”.</Callout>}
+      {infos.length > 0 && !itemsById && <Callout><span role="status">Loading inventory…</span></Callout>}
+      {ready && <>
+        <div className="iv-toolbar">
+          <div className="iv-pills" role="group" aria-label="Filter by category">
+            <button type="button" className={`iv-filter${category === 'All' ? ' is-active' : ''}`} aria-pressed={category === 'All'} onClick={() => setCategory('All')}>All<b>{infos.length}</b></button>
+            {categories.map((name) => <button type="button" key={name} className={`iv-filter${category === name ? ' is-active' : ''}`} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
+          </div>
+          <p className="iv-ring-hint">Ring shows if {portionCount} {portionWord(portionCount)} fit your stock</p>
+        </div>
+        {filtered.length === 0 ? <div className="iv-empty"><p>No dishes in this category.</p></div> : <ul className="iv-dish-grid">
+          {shown.map((info) => {
+            const isChosen = info.dish.id === activeInfo.dish.id;
+            const { max, limiting } = info.cap;
+            const fits = portionCount <= max;
+            const ring = fits ? 1 : max / portionCount;
+            const colour = !fits ? '#c43a2c' : isChosen ? '#f2b632' : '#2a7a4f';
+            return <li key={info.dish.id}>
+              <button type="button" className={`iv-dish${isChosen ? ' is-selected' : ''}`} aria-pressed={isChosen} onClick={() => choose(info)}>
+                <span className="iv-dish-photo"><DishRing menu={info.menu} size={132} thickness={8} gap={4} ring={ring} color={colour} /></span>
+                <span className="iv-dish-name">{info.dish.name}</span>
+                <span className={`iv-dish-enough${fits ? '' : ' is-red'}`}>Enough for {max}</span>
+                {!fits && limiting && <span className="iv-dish-note">{limiting.missing ? `Missing ${limiting.name.toLowerCase()}` : `Not enough ${limiting.name.toLowerCase()}`}</span>}
+              </button>
+            </li>;
+          })}
+        </ul>}
+        {!expanded && filtered.length > COOK_FIRST_ROWS && <div className="iv-more"><button type="button" className="iv-btn is-outline" onClick={() => setShowAll(true)}>Show all {filtered.length} dishes</button></div>}
+        {!isWide && cook.cardOpen && <Dialog ariaLabel={`${activeInfo.dish.name}, cook`} size="detail" onClose={cook.closeCard}><CookCard key={activeInfo.dish.id} info={activeInfo} itemsById={itemsById} portionCount={portionCount} cook={cook} /></Dialog>}
+      </>}
+    </div>
+
+    {isWide && <aside className="iv-card-col" hidden={!active} aria-label="Selected dish">
+      {ready && <div className="iv-card"><CookCard key={activeInfo.dish.id} info={activeInfo} itemsById={itemsById} portionCount={portionCount} cook={cook} /></div>}
+    </aside>}
+  </>;
 }
 
 /* --------------------------------------------------------- cost & savings tab */
@@ -813,6 +954,13 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
   const [version, setVersion] = useState(0);
   const [dishState, setDishState] = useState({ list: [], loading: true, error: '' });
   const [cookDishId, setCookDishId] = useState(null);
+  const [cookPortions, setCookPortions] = useState('10');
+  const [cookOverrides, setCookOverrides] = useState({});
+  const [cookMessage, setCookMessage] = useState('');
+  const [cookError, setCookError] = useState('');
+  const [cookBusy, setCookBusy] = useState(false);
+  const [cookCardOpen, setCookCardOpen] = useState(false);
+  const cookingRef = useRef(false);
   const visited = useRef(new Set(['risk']));
   const tabRefs = useRef({});
   const isWide = useMediaQuery('(min-width: 1200px)');
@@ -846,6 +994,49 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
     return () => { cancelled = true; };
   }, [version]);
 
+  useEffect(() => { if (isWide) setCookCardOpen(false); }, [isWide]);
+
+  // The dish, portions and edited amounts live here so the hero, the dish rings and the card always agree.
+  const itemsById = useMemo(() => (overview ? new Map(overview.items.map((item) => [item.id, item])) : null), [overview]);
+  const dishInfos = useMemo(() => buildDishInfos(dishState.list, itemsById), [dishState.list, itemsById]);
+  const activeDish = dishInfos.find((info) => info.dish.id === cookDishId) ?? dishInfos[0];
+  const cookPortionCount = Math.max(0, Math.floor(Number(cookPortions)) || 0);
+  const clearCookNotes = () => { setCookMessage(''); setCookError(''); };
+  const cook = {
+    portions: cookPortions,
+    overrides: cookOverrides,
+    message: cookMessage,
+    error: cookError,
+    busy: cookBusy,
+    cardOpen: cookCardOpen,
+    chooseDish: (id) => {
+      if (id !== activeDish?.dish.id) { setCookOverrides({}); clearCookNotes(); }
+      setCookDishId(id);
+    },
+    setPortions: (value) => { setCookPortions(value); setCookOverrides({}); clearCookNotes(); },
+    setOverride: (id, value) => { setCookOverrides((previous) => ({ ...previous, [id]: value })); clearCookNotes(); },
+    resetOverrides: () => { setCookOverrides({}); clearCookNotes(); },
+    openCard: () => setCookCardOpen(true),
+    closeCard: () => setCookCardOpen(false),
+    run: async (info, lines, portionCount) => {
+      if (cookingRef.current) return;
+      cookingRef.current = true;
+      setCookBusy(true);
+      clearCookNotes();
+      try {
+        const result = await change(() => cookInventoryDish(info.dish.id, { portions: portionCount, quantities: lines.map((line) => ({ ingredient_id: line.id, quantity: line.needed })) }));
+        setCookMessage(`${portionCount} × ${result.dish_name} cooked. ${result.usage.map((entry) => `${entry.ingredient_name} ${round(entry.stock_before)} → ${round(entry.stock_after)} ${entry.unit}`).join(' · ')}`);
+        setCookOverrides({});
+      } catch (failure) {
+        setCookError(failure.message);
+      } finally {
+        cookingRef.current = false;
+        setCookBusy(false);
+      }
+    },
+  };
+  const cookHeroOn = tab === 'cook' && Boolean(activeDish?.cap);
+
   const goTo = (id, { focus = false } = {}) => {
     setTab(id);
     if (focus) window.requestAnimationFrame(() => tabRefs.current[id]?.focus());
@@ -864,7 +1055,7 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
 
   const name = user?.full_name || '';
 
-  return <div className={`iv-page${tab === 'risk' && isWide ? ' has-card' : ''}`}>
+  return <div className={`iv-page${(tab === 'risk' || tab === 'cook') && isWide ? ' has-card' : ''}`}>
     <div className="iv-forest" aria-hidden="true" />
 
     <header className="iv-header">
@@ -881,7 +1072,10 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
     </header>
 
     <section className="iv-hero-wrap" aria-label="Inventory summary">
-      <Hero overview={overview} loading={loading} loadError={loadError} />
+      <div className="iv-hero-stack">
+        <div className={cookHeroOn ? 'is-off' : undefined} aria-hidden={cookHeroOn || undefined}><Hero overview={overview} loading={loading} loadError={loadError} /></div>
+        {cookHeroOn && <CookHero info={activeDish} portionCount={cookPortionCount} onPortions={cook.setPortions} />}
+      </div>
     </section>
 
     <div className="iv-tabs" role="tablist" aria-label="Inventory sections" onKeyDown={onTabKeyDown}>
@@ -893,11 +1087,9 @@ export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpen
       {loadError && <><Callout tone="warning">{overview ? `Could not refresh the inventory: ${loadError}` : `Could not load the inventory: ${loadError}`}</Callout><div><button type="button" className="iv-btn is-outline" onClick={() => { setLoading(true); load(); }}>Try again</button></div></>}
     </div>}
 
-    {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} change={change} dishState={dishState} onOpenCook={(dishId) => { setCookDishId(dishId); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
+    {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} change={change} dishState={dishState} onOpenCook={(dishId) => { cook.chooseDish(dishId); if (!isWide) setCookCardOpen(true); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
 
-    {visited.current.has('cook') && <div className="iv-content" role="tabpanel" id="iv-panel-cook" aria-labelledby="iv-tab-cook" hidden={tab !== 'cook'}>
-      <CookDishPanel items={overview?.items ?? null} dishState={dishState} dishId={cookDishId} setDishId={setCookDishId} onCook={(dishId, payload) => change(() => cookInventoryDish(dishId, payload))} />
-    </div>}
+    {visited.current.has('cook') && <CookTab active={tab === 'cook'} isWide={isWide} dishState={dishState} infos={dishInfos} activeInfo={activeDish} itemsById={itemsById} portionCount={cookPortionCount} cook={cook} />}
     {visited.current.has('plan') && <div className="iv-content" role="tabpanel" id="iv-panel-plan" aria-labelledby="iv-tab-plan" hidden={tab !== 'plan'}>
       <StockPlannerPanel selectedDate={selectedDate} />
     </div>}
