@@ -1,16 +1,23 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, ArrowUpRight, CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, Package, PackageX, Pencil, Plus, Search, ShieldAlert, ShoppingCart, Trash2, TrendingDown, Truck, Wallet, X } from 'lucide-react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { CalendarClock, CheckCircle2, ChefHat, CircleDollarSign, ClipboardList, Coins, Info, LogOut, Package, PackageX, Pencil, Plus, Search, ShieldAlert, Trash2, TrendingDown, Truck, X } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
 import StockPlannerPanel from '../components/StockPlannerPanel.jsx';
-import { Notice, PageHeading, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
+import { Notice, Panel, StatCard, StatusBadge } from '../components/Shared.jsx';
+import './InventoryRiskPage.css';
 
-const riskTone = (risk) => risk === 'High' ? 'red' : risk === 'Medium' ? 'orange' : 'green';
 const periodOptions = [
   { id: 'day', label: 'Day' },
   { id: 'week', label: '7 days' },
   { id: 'month', label: '30 days' },
+];
+
+const TABS = [
+  { id: 'risk', label: 'Stock risk' },
+  { id: 'cook', label: 'Cook a dish' },
+  { id: 'plan', label: 'Plan and buy' },
+  { id: 'cost', label: 'Cost and savings' },
 ];
 
 const UNIT_OPTIONS = ['kg', 'g', 'L', 'mL', 'unit'];
@@ -29,9 +36,27 @@ const convertUnit = (value, from, to) => {
   const [toKind, toSize] = UNIT_SIZE[to] || [];
   return fromKind && fromKind === toKind ? (value * fromSize) / toSize : value;
 };
-const expiryText = (days) => days === null || days === undefined ? '—' : days < 0 ? `Expired ${-days} day${days === -1 ? '' : 's'} ago` : days === 0 ? 'Today' : `${days} day${days === 1 ? '' : 's'}`;
 const isUnderstock = (item) => item.flags.includes('Understock') || item.flags.includes('Out of stock');
-const statusTone = (item) => item.flags.includes('Expired stock') ? 'red' : isUnderstock(item) ? 'blue' : riskTone(item.risk_level);
+const levelOf = (item) => {
+  const level = String(item.risk_level || '').toLowerCase();
+  return level === 'high' || level === 'medium' ? level : 'low';
+};
+const quantityText = (value) => Number(round(value)).toLocaleString('en-LK', { maximumFractionDigits: 2 });
+const unitText = (unit, value) => (unit === 'unit' ? (round(value) === 1 ? 'unit' : 'units') : unit);
+const withUnit = (value, unit) => `${quantityText(value)} ${unitText(unit, value)}`;
+const shortDate = (iso) => (iso ? new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) : '—');
+const initialsOf = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'U';
+
+// "2 days left", "Expires today", "Expired" or "No stock" for the small line under each ring.
+function daysLeftText(item) {
+  if (item.stock <= 0) return 'No stock';
+  const days = item.days_to_expiry;
+  if (days === null || days === undefined) return 'No expiry date';
+  if (days < 0) return 'Expired';
+  if (days === 0) return 'Expires today';
+  return `${days} day${days === 1 ? '' : 's'} left`;
+}
+const isUrgent = (item) => item.stock > 0 && item.days_to_expiry !== null && item.days_to_expiry !== undefined && item.days_to_expiry <= 2;
 
 // FEFO estimate of what a waste entry costs, using each batch's own purchase cost (the backend does the real deduction).
 function estimateLoss(item, quantity, batchId) {
@@ -47,18 +72,100 @@ function estimateLoss(item, quantity, batchId) {
   return total;
 }
 
-function FormError({ message }) {
-  return message ? <p className="add-item-error" role="alert">{message}</p> : null;
+function useMediaQuery(query) {
+  const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
+  useEffect(() => {
+    const list = window.matchMedia(query);
+    const update = () => setMatches(list.matches);
+    update();
+    list.addEventListener('change', update);
+    return () => list.removeEventListener('change', update);
+  }, [query]);
+  return matches;
 }
 
+/* ---------------------------------------------------------------- dialog */
+const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+const dialogStack = [];
+
+// Centred white dialog over a dark backdrop: closes with the X, Escape or the form's own Cancel button, keeps keyboard focus inside while open and gives focus back to whatever opened it.
+function Dialog({ title, ariaLabel, onClose, children, size = 'form' }) {
+  const ref = useRef(null);
+  const opener = useRef(document.activeElement);
+  const closeRef = useRef(onClose);
+  closeRef.current = onClose;
+  const titleId = useId();
+
+  useEffect(() => {
+    const node = ref.current;
+    const token = {};
+    dialogStack.push(token);
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    if (!node.contains(document.activeElement)) (node.querySelector(FOCUSABLE) || node).focus();
+
+    const onKeyDown = (event) => {
+      if (dialogStack[dialogStack.length - 1] !== token) return;
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        closeRef.current();
+        return;
+      }
+      if (event.key !== 'Tab') return;
+      const focusable = [...node.querySelectorAll(FOCUSABLE)].filter((element) => element.getClientRects().length > 0);
+      if (focusable.length === 0) {
+        event.preventDefault();
+        node.focus();
+        return;
+      }
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+      if (!node.contains(document.activeElement)) {
+        event.preventDefault();
+        first.focus();
+      } else if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('keydown', onKeyDown);
+      dialogStack.splice(dialogStack.indexOf(token), 1);
+      document.body.style.overflow = previousOverflow;
+      const target = opener.current;
+      if (target && document.contains(target) && typeof target.focus === 'function') target.focus();
+    };
+  }, []);
+
+  return <div className="iv-backdrop">
+    <div ref={ref} className={`iv-dialog is-${size}`} role="dialog" aria-modal="true" aria-labelledby={title ? titleId : undefined} aria-label={title ? undefined : ariaLabel} tabIndex={-1}>
+      <div className="iv-dialog-head">
+        {title ? <h2 id={titleId}>{title}</h2> : <span />}
+        <button type="button" className="iv-x" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button>
+      </div>
+      {children}
+    </div>
+  </div>;
+}
+
+function FormError({ message }) {
+  return message ? <p className="iv-form-error" role="alert">{message}</p> : null;
+}
+
+/* ----------------------------------------------------------------- forms */
 const emptyItemForm = { name: '', unit: 'kg', expectedUse: '', stock: '', costPerUnit: '', expiryInDays: '' };
 
-function ItemForm({ initial, onSave, onClose }) {
+function ItemForm({ initial, onSave, onClose, onRemove }) {
   const isEditing = Boolean(initial);
   const hasBatches = isEditing && initial.batches.length > 0;
   const [form, setForm] = useState(initial ? { ...emptyItemForm, name: initial.name, unit: initial.unit, expectedUse: initial.expected_weekly_usage } : emptyItemForm);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [confirmRemove, setConfirmRemove] = useState(false);
   const set = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
   const submit = async (event) => {
     event.preventDefault();
@@ -75,9 +182,19 @@ function ItemForm({ initial, onSave, onClose }) {
       setBusy(false);
     }
   };
-  return <form className="add-item-form" onSubmit={submit}>
-    <div className="add-item-head"><strong>{isEditing ? `Edit ${initial.name}` : 'Add inventory item'}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
-    <div className="add-item-grid">
+  const remove = async () => {
+    setBusy(true);
+    setError('');
+    try {
+      await onRemove();
+    } catch (failure) {
+      setError(failure.message);
+      setBusy(false);
+      setConfirmRemove(false);
+    }
+  };
+  return <form className="iv-form" onSubmit={submit} noValidate>
+    <div className="iv-form-grid">
       <label className="wide"><span>Item name</span><input type="text" value={form.name} onChange={set('name')} placeholder="e.g. Green chilli" autoFocus /></label>
       <label><span>Unit</span><select value={form.unit} onChange={set('unit')} disabled={hasBatches} title={hasBatches ? 'The unit cannot change once stock has been added' : undefined}>{UNIT_OPTIONS.map((unit) => <option key={unit} value={unit}>{unit}</option>)}</select></label>
       <label><span>Expected use / 7d</span><input type="number" min="0" step="any" value={form.expectedUse} onChange={set('expectedUse')} placeholder="0" /></label>
@@ -88,7 +205,16 @@ function ItemForm({ initial, onSave, onClose }) {
       </>}
     </div>
     <FormError message={error} />
-    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}>{isEditing ? <><CheckCircle2 size={15} /> Save changes</> : <><Plus size={15} /> Add item</>}</button></div>
+    {confirmRemove && <div className="iv-confirm" role="group" aria-label="Confirm removal">
+      <p>Remove {initial.name}? Its waste history is kept.</p>
+      <div><button type="button" className="iv-btn is-danger" onClick={remove} disabled={busy}>Yes, remove</button><button type="button" className="iv-btn is-outline" onClick={() => setConfirmRemove(false)} disabled={busy} autoFocus>Keep it</button></div>
+    </div>}
+    <div className="iv-form-actions">
+      {isEditing && onRemove && !confirmRemove && <button type="button" className="iv-remove" onClick={() => setConfirmRemove(true)}>Remove item</button>}
+      <span className="iv-grow" />
+      <button type="button" className="iv-btn is-outline" onClick={onClose}>Cancel</button>
+      <button type="submit" className="iv-btn is-forest" disabled={busy}>{isEditing ? <><CheckCircle2 size={16} aria-hidden="true" /> Save changes</> : <><Plus size={16} aria-hidden="true" /> Add item</>}</button>
+    </div>
   </form>;
 }
 
@@ -111,16 +237,15 @@ function DeliveryForm({ item, onSave, onClose }) {
       setBusy(false);
     }
   };
-  return <form className="add-item-form" onSubmit={submit}>
-    <div className="add-item-head"><strong>Add delivery · {item.name}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
-    <div className="add-item-grid">
+  return <form className="iv-form" onSubmit={submit} noValidate>
+    <div className="iv-form-grid">
       <label><span>Quantity ({item.unit})</span><input type="number" min="0" step="any" value={form.quantity} onChange={set('quantity')} placeholder="0" autoFocus /></label>
       <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.cost} onChange={set('cost')} placeholder="0" /></label>
       <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
       <label className="wide"><span>Batch reference (optional)</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} placeholder="Supplier invoice or label" /></label>
     </div>
     <FormError message={error} />
-    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}><Truck size={15} /> Add delivery</button></div>
+    <div className="iv-form-actions"><span className="iv-grow" /><button type="button" className="iv-btn is-outline" onClick={onClose}>Cancel</button><button type="submit" className="iv-btn is-forest" disabled={busy}><Truck size={16} aria-hidden="true" /> Add delivery</button></div>
   </form>;
 }
 
@@ -143,17 +268,16 @@ function BatchForm({ item, batch, onSave, onClose }) {
       setBusy(false);
     }
   };
-  return <form className="add-item-form" onSubmit={submit}>
-    <div className="add-item-head"><strong>Correct batch · {item.name}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
-    <div className="add-item-grid">
+  return <form className="iv-form" onSubmit={submit} noValidate>
+    <div className="iv-form-grid">
       <label><span>Remaining ({item.unit})</span><input type="number" min="0" step="any" value={form.remaining} onChange={set('remaining')} autoFocus /></label>
       <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
       <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.cost} onChange={set('cost')} /></label>
       <label className="wide"><span>Batch reference</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} /></label>
     </div>
-    <p className="waste-form-hint">{batch.quantity_received} {item.unit} was received on {formatDate(batch.received_date)}. Remaining stock cannot be more than that.</p>
+    <p className="iv-hint">{batch.quantity_received} {item.unit} was received on {formatDate(batch.received_date)}. Remaining stock cannot be more than that.</p>
     <FormError message={error} />
-    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}><CheckCircle2 size={15} /> Save batch</button></div>
+    <div className="iv-form-actions"><span className="iv-grow" /><button type="button" className="iv-btn is-outline" onClick={onClose}>Cancel</button><button type="submit" className="iv-btn is-forest" disabled={busy}><CheckCircle2 size={16} aria-hidden="true" /> Save batch</button></div>
   </form>;
 }
 
@@ -179,9 +303,8 @@ function WasteForm({ item, onSave, onClose }) {
       setBusy(false);
     }
   };
-  return <form className="add-item-form waste-form" onSubmit={submit}>
-    <div className="add-item-head"><strong>Record waste · {item.name}</strong><button type="button" className="add-item-close" onClick={onClose} aria-label="Close form"><X size={16} /></button></div>
-    <div className="add-item-grid">
+  return <form className="iv-form" onSubmit={submit} noValidate>
+    <div className="iv-form-grid">
       <label><span>Quantity wasted ({item.unit})</span><input type="number" min="0" step="any" value={quantity} onChange={(event) => { setQuantity(event.target.value); setError(''); }} placeholder="0" autoFocus /></label>
       <label><span>Reason</span><select value={reason} onChange={(event) => setReason(event.target.value)}>{WASTE_REASONS.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}</select></label>
       <label><span>Estimated loss</span><input type="text" readOnly value={formatLKR(estimateLoss(item, Math.max(0, amount || 0), chosen?.id))} /></label>
@@ -190,45 +313,312 @@ function WasteForm({ item, onSave, onClose }) {
         {item.batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.batch_reference || `Batch #${batch.id}`} · expires {formatDate(batch.expiry_date)} · {batch.quantity_remaining} {item.unit} left</option>)}
       </select></label>
     </div>
-    <p className="waste-form-hint">Current stock {round(item.stock)} {item.unit} → {round(Math.max(0, item.stock - (amount || 0)))} {item.unit}. A record is added to Cost &amp; savings using today’s date.</p>
+    <p className="iv-hint">Current stock {round(item.stock)} {item.unit} → {round(Math.max(0, item.stock - (amount || 0)))} {item.unit}. A record is added to Cost &amp; savings using today’s date.</p>
     <FormError message={error} />
-    <div className="add-item-actions"><button type="button" className="button-secondary" onClick={onClose}>Cancel</button><button type="submit" className="button-primary" disabled={busy}><PackageX size={15} /> Record waste</button></div>
+    <div className="iv-form-actions"><span className="iv-grow" /><button type="button" className="iv-btn is-outline" onClick={onClose}>Cancel</button><button type="submit" className="iv-btn is-forest" disabled={busy}><PackageX size={16} aria-hidden="true" /> Record waste</button></div>
   </form>;
 }
 
+/* ------------------------------------------------------- small building blocks */
+function Section({ title, subtitle, children }) {
+  return <section className="iv-section"><h2>{title}</h2>{subtitle && <p className="iv-sub">{subtitle}</p>}{children}</section>;
+}
+
+function Callout({ tone = 'info', children }) {
+  return <div className={`iv-callout is-${tone}`}><Info size={16} aria-hidden="true" /><span>{children}</span></div>;
+}
+
+// Circular score gauge: starts at the top and fills clockwise to the risk score.
+function RiskRing({ score, level, size, stroke }) {
+  const radius = (size - stroke) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const percent = Math.max(0, Math.min(100, score));
+  const centre = size / 2;
+  return <span className={`iv-ring is-${level}`} style={{ width: size, height: size }}>
+    <svg viewBox={`0 0 ${size} ${size}`} width={size} height={size} aria-hidden="true" focusable="false">
+      <circle className="iv-ring-track" cx={centre} cy={centre} r={radius} fill="none" strokeWidth={stroke} />
+      {percent > 0 && <circle className="iv-ring-fill" cx={centre} cy={centre} r={radius} fill="none" strokeWidth={stroke} strokeLinecap="round" strokeDasharray={circumference} strokeDashoffset={circumference * (1 - percent / 100)} transform={`rotate(-90 ${centre} ${centre})`} />}
+    </svg>
+    <span className="iv-ring-score">{score}</span>
+  </span>;
+}
+
+/* --------------------------------------------------------------- hero bits */
+const SPLIT_COLOURS = ['#f2b632', '#e9c463', '#ddd08f', '#b9cda3'];
+const OTHERS_COLOUR = '#2f6149';
+
+function splitParts(items) {
+  const risky = items.filter((item) => item.value_at_risk > 0).sort((a, b) => b.value_at_risk - a.value_at_risk);
+  const parts = risky.slice(0, 4).map((item, index) => ({ key: item.id, name: item.name, value: item.value_at_risk, colour: SPLIT_COLOURS[index] }));
+  const others = risky.slice(4).reduce((sum, item) => sum + item.value_at_risk, 0);
+  if (others > 0) parts.push({ key: 'others', name: 'Others', value: others, colour: OTHERS_COLOUR });
+  return parts;
+}
+
+function Hero({ overview, loading, loadError }) {
+  if (!overview) {
+    return <div className="iv-hero">
+      <h1 className="iv-hero-title">Inventory &amp; waste risk</h1>
+      <p className="iv-hero-sub" role={loading ? 'status' : undefined}>{loading && !loadError ? 'Loading inventory…' : 'The inventory could not be loaded.'}</p>
+    </div>;
+  }
+  const { summary, items } = overview;
+  const amount = formatLKR(summary.value_at_risk);
+  const shrink = amount.length <= 11 ? 1 : Math.max(0.5, 11 / amount.length);
+  const parts = splitParts(items);
+  const total = parts.reduce((sum, part) => sum + part.value, 0);
+  const template = parts.map((part) => `minmax(var(--iv-split-min, 76px), ${Math.max(1, Math.round((part.value / total) * 1000))}fr)`).join(' ');
+  const highText = summary.high_count === 0 ? 'No ingredients are high risk this week.' : summary.high_count === 1 ? '1 ingredient is high risk this week.' : `${summary.high_count} ingredients are high risk this week.`;
+  return <div className="iv-hero">
+    <p className="iv-amount" style={{ '--iv-shrink': shrink }}>{amount}</p>
+    <h1 className="iv-hero-title">of stock could be wasted</h1>
+    <p className="iv-hero-sub">{highText}</p>
+    {parts.length > 0 && <div className="iv-split">
+      <div className="iv-split-bar" style={{ gridTemplateColumns: template }} aria-hidden="true">{parts.map((part) => <span key={part.key} style={{ background: part.colour }} />)}</div>
+      <ul className="iv-split-legend" style={{ gridTemplateColumns: template }}>{parts.map((part) => <li key={part.key}><i style={{ background: part.colour }} aria-hidden="true" /><span className="iv-split-name" title={part.name}>{part.name}</span><span className="iv-split-amount">{formatLKR(part.value)}</span></li>)}</ul>
+    </div>}
+  </div>;
+}
+
+/* ----------------------------------------------------------- item details */
+function DetailPanel({ item, note, onCook, onDelivery, onWaste, onEdit, onBatch }) {
+  const level = levelOf(item);
+  const batches = [...item.batches].sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+  const first = batches[0];
+  const oldestFirst = first ? batches.every((batch) => first.received_date <= batch.received_date) : false;
+  const hasStock = item.stock > 0;
+  const outNotes = [];
+  if (!hasStock) outNotes.push('Out of stock');
+  else if (isUnderstock(item)) outNotes.push('Running low');
+  if (item.flags.includes('overstock')) outNotes.push('Overstocked');
+  const unusedShare = hasStock ? Math.round((item.at_risk_quantity / item.stock) * 100) : 0;
+
+  let expiryLine = 'There is no stock, so nothing can expire.';
+  if (hasStock && item.earliest_expiry_date) {
+    const days = item.days_to_expiry;
+    expiryLine = days < 0 ? `The first delivery expired on ${shortDate(item.earliest_expiry_date)}.` : days === 0 ? 'The first delivery expires today.' : `The first delivery expires on ${shortDate(item.earliest_expiry_date)}, in ${days} day${days === 1 ? '' : 's'}.`;
+  }
+  const unusedLine = !hasStock ? null : item.at_risk_quantity > 0 ? `About ${unusedShare}% of the stock (${withUnit(item.at_risk_quantity, item.unit)}) may go unused before it expires.` : 'All of the stock should be used before it expires.';
+
+  return <div className="iv-detail">
+    <div className="iv-detail-top">
+      <RiskRing score={item.risk_score} level={level} size={104} stroke={8} />
+      <div className="iv-detail-id">
+        <h2>{item.name}</h2>
+        <span className={`iv-pill is-${level}`}>{item.risk_level} waste risk</span>
+        {outNotes.length > 0 && <span className="iv-detail-note">{outNotes.join(' · ')}</span>}
+      </div>
+    </div>
+
+    <dl className="iv-facts">
+      <div><dt>In stock</dt><dd>{withUnit(item.stock, item.unit)}</dd></div>
+      <div><dt>Expected 7-day use</dt><dd>{withUnit(item.expected_weekly_usage, item.unit)}</dd></div>
+      <div><dt>At risk</dt><dd>{formatLKR(item.value_at_risk)}</dd></div>
+    </dl>
+
+    <h3>Why the score is {item.risk_score}</h3>
+    <ul className="iv-why">
+      <li><CalendarClock size={18} aria-hidden="true" /><span>{expiryLine}</span></li>
+      {unusedLine && <li><PackageX size={18} aria-hidden="true" /><span>{unusedLine}</span></li>}
+      {item.waste_last_30_days > 0 && <li><TrendingDown size={18} aria-hidden="true" /><span>{withUnit(item.waste_last_30_days, item.unit)} was wasted in the last 30 days.</span></li>}
+    </ul>
+
+    <h3>What to do</h3>
+    <p className="iv-todo">{item.recommendation}</p>
+
+    <div className="iv-actions">
+      <button type="button" className="iv-btn is-forest" onClick={() => onCook(item)}><ChefHat size={17} aria-hidden="true" /> Cook with it</button>
+      <button type="button" className="iv-btn is-yellow" onClick={() => onDelivery(item)}><Truck size={17} aria-hidden="true" /> Add delivery</button>
+      <button type="button" className="iv-btn is-outline" onClick={() => onWaste(item)} disabled={!hasStock}><Trash2 size={17} aria-hidden="true" /> Record waste</button>
+      <button type="button" className="iv-btn is-outline" onClick={() => onEdit(item)}><Pencil size={17} aria-hidden="true" /> Edit item</button>
+    </div>
+    {note && <p className="iv-action-note" role="status">{note}</p>}
+
+    <div className="iv-deliveries-head"><h3>Deliveries</h3>{first && <span>{oldestFirst ? 'Oldest is used first' : 'First to expire is used first'}</span>}</div>
+    {batches.length === 0 ? <p className="iv-muted-line">No stock in any batch. Use “Add delivery” when new stock arrives.</p> : <ul className="iv-deliveries">
+      {batches.map((batch) => {
+        const batchLevel = batch.risk_level ? batch.risk_level.toLowerCase() : 'low';
+        return <li key={batch.id} className={batch.expired ? 'is-expired' : ''}>
+          <div className="iv-delivery-main">
+            <strong>{quantityText(batch.quantity_remaining)} {unitText(item.unit, batch.quantity_remaining)} at {formatLKR(batch.purchase_cost_per_unit)}/{item.unit}</strong>
+            <span>{batch.expired ? `Expired ${shortDate(batch.expiry_date)}` : `Expires ${shortDate(batch.expiry_date)}`}{!batch.expired && batch.unused_at_expiry > 0 ? `, ${withUnit(batch.unused_at_expiry, item.unit)} may go unused` : ''}</span>
+            {batch.batch_reference && <span>Ref {batch.batch_reference}</span>}
+          </div>
+          <div className="iv-delivery-side">
+            {batch.expired && <span className="iv-pill is-high">Expired</span>}
+            <span className={`iv-pill is-${['high', 'medium'].includes(batchLevel) ? batchLevel : 'low'}`}>{batch.risk_level} {batch.risk_score}</span>
+            <button type="button" className="iv-icon-btn" onClick={() => onBatch(item, batch)} aria-label={`Correct batch ${batch.batch_reference || batch.id}`} title="Correct this batch"><Pencil size={16} aria-hidden="true" /></button>
+          </div>
+        </li>;
+      })}
+    </ul>}
+  </div>;
+}
+
+/* ------------------------------------------------------------ stock risk tab */
+function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOpenCost }) {
+  const { items } = overview;
+  const [query, setQuery] = useState('');
+  const [filter, setFilter] = useState('All');
+  const [selectedId, setSelectedId] = useState(null);
+  const [detailOpen, setDetailOpen] = useState(false);
+  const [modal, setModal] = useState(null);
+  const [wasteNotice, setWasteNotice] = useState('');
+  const [cookNote, setCookNote] = useState('');
+
+  const counts = useMemo(() => ({
+    All: items.length,
+    High: items.filter((item) => levelOf(item) === 'high').length,
+    Medium: items.filter((item) => levelOf(item) === 'medium').length,
+    Low: items.filter((item) => levelOf(item) === 'low').length,
+    'Running low': items.filter(isUnderstock).length,
+  }), [items]);
+
+  const visible = useMemo(() => {
+    const needle = query.trim().toLowerCase();
+    const matches = items.filter((item) => {
+      if (needle && !item.name.toLowerCase().includes(needle)) return false;
+      if (filter === 'All') return true;
+      if (filter === 'Running low') return isUnderstock(item);
+      return levelOf(item) === filter.toLowerCase();
+    });
+    return matches.sort((a, b) => b.risk_score - a.risk_score || b.value_at_risk - a.value_at_risk);
+  }, [items, query, filter]);
+
+  const selected = visible.find((item) => item.id === selectedId) ?? (isWide ? visible[0] : undefined);
+  const filtersActive = query.trim() !== '' || filter !== 'All';
+  const clearFilters = () => { setQuery(''); setFilter('All'); };
+
+  useEffect(() => { setCookNote(''); }, [selected?.id]);
+  useEffect(() => { if (isWide) setDetailOpen(false); }, [isWide]);
+
+  const modalItem = modal ? items.find((item) => item.id === modal.id) : null;
+  const modalBatch = modal?.kind === 'batch' && modalItem ? modalItem.batches.find((batch) => batch.id === modal.batchId) : null;
+  const closeModal = () => setModal(null);
+  const openModal = (next) => { setWasteNotice(''); setModal(next); };
+
+  const pick = (item) => {
+    setSelectedId(item.id);
+    if (!isWide) setDetailOpen(true);
+  };
+
+  const cookWith = (item) => {
+    if (dishState.loading) return setCookNote('The dishes are still loading. Try again in a moment.');
+    if (dishState.error) return setCookNote(`Could not check the dishes: ${dishState.error}`);
+    const dish = dishState.list.find((entry) => entry.recipe.some((line) => line.ingredient_id === item.id && line.ingredient_active));
+    if (!dish) return setCookNote(`No dish uses ${item.name} yet.`);
+    setCookNote('');
+    return onOpenCook(dish.id);
+  };
+
+  const saveItem = async (values) => {
+    if (modalItem) {
+      const changes = { name: values.name, expected_weekly_usage: values.expected_weekly_usage };
+      if (modalItem.batches.length === 0 && values.unit !== modalItem.unit) changes.unit = values.unit;
+      await change(() => updateInventoryItem(modalItem.id, changes));
+      setSelectedId(modalItem.id);
+    } else {
+      const created = await change(() => createInventoryItem({
+        name: values.name,
+        unit: values.unit,
+        expected_weekly_usage: values.expected_weekly_usage,
+        initial_delivery: values.stock > 0 ? { quantity: values.stock, purchase_cost_per_unit: values.costPerUnit, expiry_date: isoDaysFromNow(values.expiryInDays) } : null,
+      }));
+      clearFilters();
+      setSelectedId(created.id);
+    }
+    closeModal();
+  };
+
+  const detailProps = {
+    note: cookNote,
+    onCook: cookWith,
+    onDelivery: (item) => openModal({ kind: 'delivery', id: item.id }),
+    onWaste: (item) => openModal({ kind: 'waste', id: item.id }),
+    onEdit: (item) => openModal({ kind: 'edit', id: item.id }),
+    onBatch: (item, batch) => openModal({ kind: 'batch', id: item.id, batchId: batch.id }),
+  };
+
+  return <>
+    <div className="iv-content is-risk" role="tabpanel" id="iv-panel-risk" aria-labelledby="iv-tab-risk" hidden={!active}>
+      <div className="iv-toolbar">
+        <div className="iv-pills" role="group" aria-label="Filter by risk level">
+          {['All', 'High', 'Medium', 'Low', 'Running low'].map((name) => <button type="button" key={name} className={`iv-filter${filter === name ? ' is-active' : ''}`} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}<b>{counts[name]}</b></button>)}
+        </div>
+        <div className="iv-tools">
+          <label className="iv-search"><Search size={17} aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search items" aria-label="Search items" /></label>
+          <button type="button" className="iv-btn is-forest iv-add" onClick={() => openModal({ kind: 'add' })}><Plus size={17} aria-hidden="true" /> Add item</button>
+        </div>
+      </div>
+
+      {wasteNotice && <div className="iv-callout is-success"><CheckCircle2 size={16} aria-hidden="true" /><span>{wasteNotice}</span><button type="button" className="iv-link" onClick={() => { setWasteNotice(''); onOpenCost(); }}>View in Cost &amp; savings</button></div>}
+
+      {visible.length === 0 ? <div className="iv-empty">
+        <p>{items.length === 0 ? 'No inventory items yet. Use “Add item” to start tracking stock.' : 'No ingredients match your search or filter.'}</p>
+        {items.length > 0 && filtersActive && <button type="button" className="iv-btn is-outline" onClick={clearFilters}>Clear</button>}
+      </div> : <ul className="iv-grid">
+        {visible.map((item) => {
+          const level = levelOf(item);
+          const isSelected = selected?.id === item.id && (isWide || detailOpen);
+          return <li key={item.id}>
+            <button type="button" className={`iv-tile${isSelected ? ' is-selected' : ''}`} aria-pressed={isSelected} aria-label={`${item.name}, risk score ${item.risk_score}, ${item.risk_level} risk`} onClick={() => pick(item)}>
+              <RiskRing score={item.risk_score} level={level} size={122} stroke={9} />
+              <span className={`iv-tile-name is-${level}`}>{item.name}</span>
+              <span className="iv-tile-line"><b className={isUrgent(item) ? 'is-urgent' : ''}>{daysLeftText(item)}</b>{item.stock > 0 && <> · {withUnit(item.stock, item.unit)}</>}</span>
+              <span className="iv-tile-risk">{item.value_at_risk > 0 ? `${formatLKR(item.value_at_risk)} at risk` : 'Nothing at risk'}</span>
+            </button>
+          </li>;
+        })}
+      </ul>}
+
+      {modal?.kind === 'add' && <Dialog title="Add item" onClose={closeModal}><ItemForm onClose={closeModal} onSave={saveItem} /></Dialog>}
+      {modal?.kind === 'edit' && modalItem && <Dialog title={`Edit ${modalItem.name}`} onClose={closeModal}><ItemForm key={modalItem.id} initial={modalItem} onClose={closeModal} onSave={saveItem} onRemove={async () => { await change(() => removeInventoryItem(modalItem.id)); setSelectedId(null); setDetailOpen(false); closeModal(); }} /></Dialog>}
+      {modal?.kind === 'delivery' && modalItem && <Dialog title={`Add delivery · ${modalItem.name}`} onClose={closeModal}><DeliveryForm key={modalItem.id} item={modalItem} onClose={closeModal} onSave={async (payload) => { await change(() => addInventoryDelivery(modalItem.id, payload)); setSelectedId(modalItem.id); closeModal(); }} /></Dialog>}
+      {modal?.kind === 'waste' && modalItem && <Dialog title={`Record waste · ${modalItem.name}`} onClose={closeModal}><WasteForm key={modalItem.id} item={modalItem} onClose={closeModal} onSave={async (payload) => {
+        const result = await change(() => recordInventoryWaste(payload));
+        const lost = result.records.reduce((sum, record) => sum + record.loss, 0);
+        const quantity = result.records.reduce((sum, record) => sum + record.quantity, 0);
+        setWasteNotice(`Recorded ${round(quantity)} ${modalItem.unit} of ${modalItem.name} as ${reasonLabel(payload.reason).toLowerCase()} (${formatLKR(lost)}). Stock reduced and the record was added to Cost & savings.`);
+        closeModal();
+      }} /></Dialog>}
+      {modal?.kind === 'batch' && modalItem && modalBatch && <Dialog title={`Correct batch · ${modalItem.name}`} onClose={closeModal}><BatchForm key={modalBatch.id} item={modalItem} batch={modalBatch} onClose={closeModal} onSave={async (payload) => { await change(() => correctInventoryBatch(modalBatch.id, payload)); closeModal(); }} /></Dialog>}
+      {!isWide && detailOpen && selected && <Dialog ariaLabel={`${selected.name} details`} size="detail" onClose={() => setDetailOpen(false)}><DetailPanel key={selected.id} item={selected} {...detailProps} /></Dialog>}
+    </div>
+
+    {isWide && <aside className="iv-card-col" hidden={!active} aria-label="Selected item">
+      {selected && <div className="iv-card"><DetailPanel key={selected.id} item={selected} {...detailProps} /></div>}
+      {selected && <p className="iv-card-foot">Scores are rule based: expiry, unused share and recent waste.</p>}
+    </aside>}
+  </>;
+}
+
+/* --------------------------------------------------------------- cook tab */
 // Cooking a dish deducts its recipe ingredients (per portion x portions) from unexpired stock, first-expiring batch first.
-function CookDishPanel({ items, version, onCook }) {
-  const [dishes, setDishes] = useState([]);
-  const [dishState, setDishState] = useState({ loading: true, error: '' });
-  const [dishId, setDishId] = useState(null);
+function CookDishPanel({ items, dishState, dishId, setDishId, onCook }) {
+  const dishes = dishState.list;
   const [portions, setPortions] = useState('10');
   const [overrides, setOverrides] = useState({});
   const [message, setMessage] = useState('');
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  useEffect(() => {
-    let cancelled = false;
-    fetchInventoryDishes()
-      .then((list) => { if (!cancelled) { setDishes(list); setDishId((current) => current ?? list[0]?.id ?? null); setDishState({ loading: false, error: '' }); } })
-      .catch((failure) => { if (!cancelled) setDishState({ loading: false, error: failure.message }); });
-    return () => { cancelled = true; };
-  }, [version]);
+  const dish = dishes.find((entry) => entry.id === dishId) || dishes[0];
+  const activeDishId = dish?.id;
+  useEffect(() => { setOverrides({}); setMessage(''); setError(''); }, [activeDishId]);
 
-  const dish = dishes.find((entry) => entry.id === dishId);
+  const itemList = items || [];
   const portionCount = Math.max(0, Number(portions) || 0);
   const lines = (dish?.recipe || []).map((line) => {
-    const item = line.ingredient_active ? items.find((entry) => entry.id === line.ingredient_id) : undefined;
+    const item = line.ingredient_active ? itemList.find((entry) => entry.id === line.ingredient_id) : undefined;
     const raw = overrides[line.ingredient_id];
     const needed = raw !== undefined ? Math.max(0, Number(raw) || 0) : round(convertUnit(line.quantity_per_portion * portionCount, line.unit, line.ingredient_unit));
     const usable = item ? round(item.batches.filter((batch) => !batch.expired).reduce((sum, batch) => sum + batch.quantity_remaining, 0)) : 0;
     return { ...line, item, needed, usable, input: raw !== undefined ? raw : String(needed) };
   });
-  const missing = lines.filter((line) => !line.item);
+  const missing = items ? lines.filter((line) => !line.item) : [];
   const short = lines.filter((line) => line.item && line.needed > line.usable);
-  const canCook = !busy && portionCount > 0 && missing.length === 0 && short.length === 0 && lines.some((line) => line.needed > 0);
+  const canCook = Boolean(items) && !busy && portionCount > 0 && missing.length === 0 && short.length === 0 && lines.some((line) => line.needed > 0);
 
-  const reset = () => { setOverrides({}); setMessage(''); setError(''); };
   const cook = async () => {
     setBusy(true);
     setError('');
@@ -244,236 +634,47 @@ function CookDishPanel({ items, version, onCook }) {
     }
   };
 
-  return <Panel title="Cook a dish · auto-update stock" subtitle="Choose a dish and the number of portions. The recipe quantities are deducted from unexpired stock, first-expiring batch first.">
-    {dishState.error && <Notice tone="warning">{dishState.error}</Notice>}
-    {!dishState.loading && !dishState.error && dishes.length === 0 && <Notice>No dishes are set up yet. Load the demo dishes with “python seed_inventory.py”.</Notice>}
+  return <Section title="Cook a dish · auto-update stock" subtitle="Choose a dish and the number of portions. The recipe quantities are deducted from unexpired stock, first-expiring batch first.">
+    {dishState.loading && !dishState.error && <Callout><span role="status">Loading dishes…</span></Callout>}
+    {dishState.error && <Callout tone="warning">{dishState.error}</Callout>}
+    {!dishState.loading && !dishState.error && dishes.length === 0 && <Callout>No dishes are set up yet. Load the demo dishes with “python seed_inventory.py”.</Callout>}
     {dish && <>
-      <div className="cook-controls">
-        <label><span>Dish</span><select value={dishId} onChange={(event) => { setDishId(Number(event.target.value)); reset(); }}>{dishes.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
+      <div className="iv-cook-controls">
+        <label><span>Dish</span><select value={dish.id} onChange={(event) => setDishId(Number(event.target.value))}>{dishes.map((entry) => <option key={entry.id} value={entry.id}>{entry.name}</option>)}</select></label>
         <label><span>Portions</span><input type="number" min="1" step="1" value={portions} onChange={(event) => { setPortions(event.target.value); setOverrides({}); setMessage(''); setError(''); }} /></label>
-        <button type="button" className="button-primary" disabled={!canCook} onClick={cook}><ChefHat size={15} /> Cook &amp; deduct stock</button>
+        <button type="button" className="iv-btn is-forest" disabled={!canCook} onClick={cook}><ChefHat size={17} aria-hidden="true" /> Cook &amp; deduct stock</button>
       </div>
-      <div className="table-wrap">
-        <table className="cook-table">
+      <div className="iv-table-wrap">
+        <table className="iv-table">
           <thead><tr><th>Ingredient</th><th>Needed (editable)</th><th>Unexpired stock</th><th>After cooking</th></tr></thead>
           <tbody>{lines.map((line) => {
             const after = line.item ? round(line.usable - line.needed) : null;
             const isShort = line.item && after < 0;
             const expiredStock = line.item ? round(line.item.stock - line.usable) : 0;
             return <tr key={line.ingredient_id}>
-              <td><div className="table-primary">{line.ingredient_name}</div>{!line.item && <div className="table-secondary">Not in the inventory list</div>}</td>
-              <td><input className="model-lag-input" type="number" min="0" step="any" aria-label={`Quantity of ${line.ingredient_name} needed`} value={line.input} onChange={(event) => { setOverrides((previous) => ({ ...previous, [line.ingredient_id]: event.target.value })); setMessage(''); setError(''); }} /> <span className="muted">{line.ingredient_unit}</span></td>
-              <td>{line.item ? <>{line.usable} <span className="muted">{line.ingredient_unit}</span>{expiredStock > 0 && <div className="table-secondary">+ {expiredStock} expired, not used</div>}</> : '—'}</td>
-              <td>{line.item ? <strong className={isShort ? 'cook-short' : ''}>{isShort ? `Short by ${round(-after)}` : after} <span className="muted">{line.ingredient_unit}</span></strong> : '—'}</td>
+              <td><strong>{line.ingredient_name}</strong>{items && !line.item && <small>Not in the inventory list</small>}</td>
+              <td><input className="iv-cell-input" type="number" min="0" step="any" aria-label={`Quantity of ${line.ingredient_name} needed`} value={line.input} onChange={(event) => { setOverrides((previous) => ({ ...previous, [line.ingredient_id]: event.target.value })); setMessage(''); setError(''); }} /> <span className="iv-unit">{line.ingredient_unit}</span></td>
+              <td>{line.item ? <>{line.usable} <span className="iv-unit">{line.ingredient_unit}</span>{expiredStock > 0 && <small>+ {expiredStock} expired, not used</small>}</> : '—'}</td>
+              <td>{line.item ? <strong className={isShort ? 'is-short' : ''}>{isShort ? `Short by ${round(-after)}` : after} <span className="iv-unit">{line.ingredient_unit}</span></strong> : '—'}</td>
             </tr>;
           })}</tbody>
         </table>
       </div>
-      {missing.length > 0 && <Notice tone="warning">{missing.map((line) => line.ingredient_name).join(', ')} {missing.length === 1 ? 'is' : 'are'} not in the inventory list, so this dish cannot be cooked until {missing.length === 1 ? 'it is' : 'they are'} added again.</Notice>}
-      {short.length > 0 && <Notice tone="warning">Not enough unexpired stock for {short.map((line) => line.ingredient_name).join(', ')}. Lower the portions or restock first.</Notice>}
-      {error && <Notice tone="warning">{error}</Notice>}
-      {message && <Notice>{message}</Notice>}
+      {missing.length > 0 && <Callout tone="warning">{missing.map((line) => line.ingredient_name).join(', ')} {missing.length === 1 ? 'is' : 'are'} not in the inventory list, so this dish cannot be cooked until {missing.length === 1 ? 'it is' : 'they are'} added again.</Callout>}
+      {short.length > 0 && <Callout tone="warning">Not enough unexpired stock for {short.map((line) => line.ingredient_name).join(', ')}. Lower the portions or restock first.</Callout>}
+      {error && <Callout tone="warning">{error}</Callout>}
+      {message && <Callout>{message}</Callout>}
     </>}
-  </Panel>;
+  </Section>;
 }
 
+/* --------------------------------------------------------- cost & savings tab */
 function BarLine({ label, value, max, valueLabel, subLabel }) {
   const width = max > 0 ? Math.max(value > 0 ? 2 : 0, (value / max) * 100) : 0;
   return <div className="horizontal-bar-row">
     <div className="horizontal-bar-label"><strong>{label}</strong>{subLabel && <span>{subLabel}</span>}</div>
     <div className="horizontal-bar-track"><div className="horizontal-bar-fill" style={{ width: `${width}%` }} /></div>
     <div className="horizontal-bar-value">{valueLabel}</div>
-  </div>;
-}
-
-function RiskOverview({ onOpenFinancials, overview, version, change }) {
-  const { items, summary } = overview;
-  const [wastingId, setWastingId] = useState(null);
-  const [deliveryId, setDeliveryId] = useState(null);
-  const [batchEdit, setBatchEdit] = useState(null);
-  const [wasteNotice, setWasteNotice] = useState('');
-  const [actionError, setActionError] = useState('');
-  const [selectedId, setSelectedId] = useState(null);
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState(null);
-  const [query, setQuery] = useState('');
-  const [riskFilter, setRiskFilter] = useState('All');
-  const [sortKey, setSortKey] = useState('default');
-  const filtersActive = query.trim() !== '' || riskFilter !== 'All' || sortKey !== 'default';
-  const visibleItems = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    const sorters = {
-      risk: (a, b) => b.risk_score - a.risk_score,
-      expiry: (a, b) => (a.days_to_expiry ?? Infinity) - (b.days_to_expiry ?? Infinity),
-      name: (a, b) => a.name.localeCompare(b.name),
-      stock: (a, b) => a.stock - b.stock,
-    };
-    const matches = items.filter((item) => (riskFilter === 'All' || item.risk_level === riskFilter) && (!needle || item.name.toLowerCase().includes(needle)));
-    return sorters[sortKey] ? [...matches].sort(sorters[sortKey]) : matches;
-  }, [items, query, riskFilter, sortKey]);
-  const clearFilters = () => { setQuery(''); setRiskFilter('All'); setSortKey('default'); };
-  const wastingItem = items.find((item) => item.id === wastingId);
-  const deliveryItem = items.find((item) => item.id === deliveryId);
-  const editingItem = items.find((item) => item.id === editingId);
-  const closeForms = () => { setShowForm(false); setEditingId(null); setWastingId(null); setDeliveryId(null); setBatchEdit(null); };
-  const openForm = (apply) => { closeForms(); setWasteNotice(''); setActionError(''); apply(); };
-  const selected = items.find((item) => item.id === selectedId) || [...items].sort((a, b) => b.risk_score - a.risk_score)[0];
-  const batchItem = batchEdit ? items.find((item) => item.id === batchEdit.itemId) : null;
-  const batchBeingEdited = batchItem?.batches.find((batch) => batch.id === batchEdit.batchId);
-
-  const attempt = async (action) => {
-    setActionError('');
-    try { await action(); } catch (failure) { setActionError(failure.message); }
-  };
-  const saveItem = async (values) => {
-    if (editingItem) {
-      const changes = { name: values.name, expected_weekly_usage: values.expected_weekly_usage };
-      if (editingItem.batches.length === 0 && values.unit !== editingItem.unit) changes.unit = values.unit;
-      await change(() => updateInventoryItem(editingItem.id, changes));
-      setSelectedId(editingItem.id);
-    } else {
-      const created = await change(() => createInventoryItem({
-        name: values.name,
-        unit: values.unit,
-        expected_weekly_usage: values.expected_weekly_usage,
-        initial_delivery: values.stock > 0 ? { quantity: values.stock, purchase_cost_per_unit: values.costPerUnit, expiry_date: isoDaysFromNow(values.expiryInDays) } : null,
-      }));
-      setSelectedId(created.id);
-    }
-    closeForms();
-  };
-  const commitStock = (item, value) => {
-    const [batch] = item.batches;
-    if (value === '' || !batch || item.batches.length !== 1 || Number(value) === batch.quantity_remaining) return;
-    attempt(() => change(() => correctInventoryBatch(batch.id, { quantity_remaining: Math.max(0, Number(value) || 0) })));
-  };
-  const alertRows = useMemo(() => {
-    const rows = [];
-    items.forEach((item) => {
-      if (item.flags.includes('Expired stock')) rows.push({ id: `${item.id}-expired`, item, type: 'Expired stock', message: 'Some stock is past its expiry date. Remove it and record it as waste.', tone: 'red' });
-      else if (item.days_to_expiry !== null && item.days_to_expiry <= 3) rows.push({ id: `${item.id}-expiry`, item, type: 'Near expiry', message: `Expiry in ${item.days_to_expiry} day${item.days_to_expiry === 1 ? '' : 's'}; compare stock with expected use.`, tone: 'orange' });
-      if (item.risk_score >= 70) rows.push({ id: `${item.id}-risk`, item, type: 'High waste risk', message: `Score ${item.risk_score}/100 from expiry, unused stock and recent waste.`, tone: 'red' });
-      if (item.flags.includes('overstock')) rows.push({ id: `${item.id}-overstock`, item, type: 'Overstock', message: `${round(item.stock)} ${item.unit} on hand vs. ${round(item.expected_use_before_expiry)} ${item.unit} expected use before expiry.`, tone: 'orange' });
-      if (isUnderstock(item)) rows.push({ id: `${item.id}-understock`, item, type: 'Understock', message: `Expected weekly use (${item.expected_weekly_usage} ${item.unit}) exceeds stock (${round(item.stock)} ${item.unit}).`, tone: 'blue' });
-    });
-    return rows;
-  }, [items]);
-
-  return <div className="page-stack">
-    <div className="subnav-row">
-      <div className="subnav-title"><span className="subnav-icon"><ShieldAlert size={17} /></span><div><strong>Inventory risk overview</strong><span>Stock · expiry · demand · historical waste</span></div></div>
-      <button className="button-secondary" type="button" onClick={onOpenFinancials}><CircleDollarSign size={16} /> Open cost &amp; savings <ArrowUpRight size={15} /></button>
-    </div>
-
-    <div className="stats-grid four">
-      <StatCard label="High-risk ingredients" value={summary.high_count} detail="Require preventive action" icon={AlertTriangle} tone="red" />
-      <StatCard label="Medium risk" value={summary.medium_count} detail="Monitor stock and usage" icon={CalendarClock} tone="orange" />
-      <StatCard label="Understock alerts" value={summary.understock_count} detail="May affect forecast demand" icon={ShoppingCart} tone="blue" />
-      <StatCard label="Inventory value at risk" value={formatLKR(summary.value_at_risk, { compact: true })} detail="Estimated unused or expired stock value" icon={Wallet} tone="purple" />
-    </div>
-
-    <Panel className="process-panel" title="Waste-risk detection flow" subtitle="Each stock batch is scored from its expiry date, the share expected to go unused, and recent waste.">
-      <div className="formula-flow">
-        <span><Package size={15} /> Stock level</span><b>+</b><span><CalendarClock size={15} /> Expiry date</span><b>+</b><span><ClipboardList size={15} /> Expected use</span><b>+</b><span><TrendingDown size={15} /> Recent waste</span><b>→</b><span className="formula-result"><ShieldAlert size={15} /> Risk score &amp; action</span>
-      </div>
-    </Panel>
-
-    <Panel title="Ingredient inventory" subtitle="Select an ingredient to see the factors behind its risk score and its stock batches." action={<div className="inventory-actions"><span className="micro-tag">Rule-based scores · 0–100</span><button type="button" className="button-primary" onClick={() => openForm(() => setShowForm(true))}><Plus size={15} /> Add item</button></div>}>
-      {actionError && <Notice tone="warning">{actionError}</Notice>}
-      {(showForm || editingItem) && <ItemForm key={editingItem?.id ?? 'new'} initial={editingItem} onClose={closeForms} onSave={saveItem} />}
-      {wastingItem && <WasteForm key={wastingItem.id} item={wastingItem} onClose={closeForms} onSave={async (payload) => {
-        const result = await change(() => recordInventoryWaste(payload));
-        const lost = result.records.reduce((sum, record) => sum + record.loss, 0);
-        const quantity = result.records.reduce((sum, record) => sum + record.quantity, 0);
-        setWasteNotice(`Recorded ${round(quantity)} ${wastingItem.unit} of ${wastingItem.name} as ${reasonLabel(payload.reason).toLowerCase()} (${formatLKR(lost)}). Stock reduced and the record was added to Cost & savings.`);
-        closeForms();
-      }} />}
-      {deliveryItem && <DeliveryForm key={deliveryItem.id} item={deliveryItem} onClose={closeForms} onSave={async (payload) => { await change(() => addInventoryDelivery(deliveryItem.id, payload)); setSelectedId(deliveryItem.id); closeForms(); }} />}
-      {batchBeingEdited && <BatchForm key={batchBeingEdited.id} item={batchItem} batch={batchBeingEdited} onClose={closeForms} onSave={async (payload) => { await change(() => correctInventoryBatch(batchBeingEdited.id, payload)); closeForms(); }} />}
-      {wasteNotice && <div className="waste-notice"><Notice>{wasteNotice}</Notice><button type="button" className="inventory-clear" onClick={() => { setWasteNotice(''); onOpenFinancials(); }}>View in Cost &amp; savings</button></div>}
-      <div className="inventory-toolbar">
-        <label className="inventory-search"><Search size={16} /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search ingredients…" aria-label="Search ingredients" /></label>
-        <div className="risk-filter" role="group" aria-label="Filter by risk level">{['All', 'High', 'Medium', 'Low'].map((level) => <button type="button" key={level} className={`${riskFilter === level ? 'active' : ''} ${level.toLowerCase()}`} aria-pressed={riskFilter === level} onClick={() => setRiskFilter(level)}>{level}</button>)}</div>
-        <label className="inventory-sort"><span>Sort by</span><select value={sortKey} onChange={(event) => setSortKey(event.target.value)}>
-          <option value="default">Default order</option>
-          <option value="risk">Risk score (high → low)</option>
-          <option value="expiry">Expiry (soonest first)</option>
-          <option value="stock">Stock (low → high)</option>
-          <option value="name">Name (A → Z)</option>
-        </select></label>
-        <span className="inventory-count">Showing {visibleItems.length} of {items.length}{filtersActive && <button type="button" className="inventory-clear" onClick={clearFilters}>Clear</button>}</span>
-      </div>
-      <div className="table-wrap">
-        <table className="inventory-table">
-          <thead><tr><th>Ingredient</th><th>Current stock</th><th>Expiry</th><th>Expected use / 7d</th><th>Waste risk</th><th>Status</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{visibleItems.length === 0 && <tr><td colSpan={7} className="inventory-empty">{items.length === 0 ? 'No inventory items yet. Use “Add item” to start tracking stock.' : 'No ingredients match your search or filter.'}</td></tr>}{visibleItems.map((item) => (
-            <tr className={selected?.id === item.id ? 'selected-row' : ''} data-risk={item.risk_level} key={item.id} onClick={() => setSelectedId(item.id)} tabIndex={0} onKeyDown={(event) => { if (event.key === 'Enter' || event.key === ' ') setSelectedId(item.id); }}>
-              <td><div className="table-primary">{item.name}</div><div className="table-secondary">{item.stock > 0 ? `Unit cost ${formatLKR(item.unit_cost)} / ${item.unit}` : 'No stock recorded'}</div></td>
-              <td>{item.batches.length === 1
-                ? <input className="stock-quick-input" type="number" min="0" step="any" key={`${item.id}-${item.stock}`} defaultValue={item.stock} title="Type the amount left in this batch and press Enter" aria-label={`Current stock of ${item.name}`} onClick={(event) => event.stopPropagation()} onKeyDown={(event) => { event.stopPropagation(); if (event.key === 'Enter') event.currentTarget.blur(); if (event.key === 'Escape') { event.currentTarget.value = item.stock; event.currentTarget.blur(); } }} onBlur={(event) => commitStock(item, event.target.value)} />
-                : <strong>{round(item.stock)}</strong>} <span className="muted">{item.unit}</span>{item.batches.length > 1 && <div className="table-secondary">{item.batches.length} batches</div>}</td>
-              <td><div className="table-primary">{expiryText(item.days_to_expiry)}</div><div className="table-secondary">{item.earliest_expiry_date ? `First batch · ${formatDate(item.earliest_expiry_date)}` : 'Remaining shelf life'}</div></td>
-              <td>{item.expected_weekly_usage} <span className="muted">{item.unit}</span></td>
-              <td><div className="risk-cell"><strong>{item.risk_score}</strong><div className="risk-meter"><span className={riskTone(item.risk_level)} style={{ width: `${item.risk_score}%` }} /></div><StatusBadge tone={riskTone(item.risk_level)}>{item.risk_level}</StatusBadge></div></td>
-              <td><StatusBadge tone={statusTone({ ...item, risk: item.risk_level })}>{item.status}</StatusBadge></td>
-              <td className="row-actions">
-                <button type="button" className="edit-item" title={`Add delivery for ${item.name}`} aria-label={`Add delivery for ${item.name}`} onClick={(event) => { event.stopPropagation(); openForm(() => setDeliveryId(item.id)); }} onKeyDown={(event) => event.stopPropagation()}><Truck size={16} /></button>
-                <button type="button" className="edit-item" title={`Edit ${item.name}`} aria-label={`Edit ${item.name}`} onClick={(event) => { event.stopPropagation(); openForm(() => setEditingId(item.id)); }} onKeyDown={(event) => event.stopPropagation()}><Pencil size={16} /></button>
-                <button type="button" className="waste-item" title={`Record waste for ${item.name}`} aria-label={`Record waste for ${item.name}`} disabled={item.stock <= 0} onClick={(event) => { event.stopPropagation(); openForm(() => setWastingId(item.id)); }} onKeyDown={(event) => event.stopPropagation()}><PackageX size={16} /></button>
-                <button type="button" className="delete-item" title={`Remove ${item.name}`} aria-label={`Remove ${item.name}`} onClick={(event) => { event.stopPropagation(); if (window.confirm(`Remove "${item.name}" from the inventory list? Its waste history is kept.`)) attempt(() => change(() => removeInventoryItem(item.id))); }} onKeyDown={(event) => event.stopPropagation()}><Trash2 size={16} /></button>
-              </td>
-            </tr>
-          ))}</tbody>
-        </table>
-      </div>
-    </Panel>
-
-    <CookDishPanel items={items} version={version} onCook={(dishId, payload) => change(() => cookInventoryDish(dishId, payload))} />
-
-    {selected && <div className="two-column-grid">
-      <Panel title={`${selected.name}: risk explanation`} subtitle="Why this item received its current classification.">
-        <div className="selected-risk-score"><div className={`big-score ${riskTone(selected.risk_level)}`}>{selected.risk_score}<small>/100</small></div><div><StatusBadge tone={riskTone(selected.risk_level)}>{selected.risk_level} waste risk</StatusBadge><p>Rule-based score from the riskiest batch: expiry points, share expected to go unused, and recent waste. It is not a trained-model output.</p></div></div>
-        <div className="factor-list">{selected.factors.map((factor, index) => <div className="factor-item" key={factor}><span>{String(index + 1).padStart(2, '0')}</span>{factor}</div>)}</div>
-        <div className="risk-data-strip"><div><span>Current stock</span><strong>{round(selected.stock)} {selected.unit}</strong></div><div><span>Expected use / 7d</span><strong>{selected.expected_weekly_usage} {selected.unit}</strong></div><div><span>First expiry</span><strong>{expiryText(selected.days_to_expiry)}</strong></div></div>
-      </Panel>
-      <Panel title="Preventive recommendations" subtitle="Actions are derived from the stock batches shown for this item.">
-        <div className="recommendation-list">
-          <div className="recommendation-item"><span className="recommendation-icon red"><CalendarClock size={17} /></span><div><strong>{selected.days_to_expiry !== null && selected.days_to_expiry <= 3 ? `Prioritise ${selected.name}` : `Plan usage for ${selected.name}`}</strong><p>{selected.recommendation}</p></div></div>
-          <div className="recommendation-item"><span className="recommendation-icon orange"><ShoppingCart size={17} /></span><div><strong>Align purchasing with demand</strong><p>Review current stock against the forecast before placing the next order.</p></div></div>
-          <div className="recommendation-item"><span className="recommendation-icon green"><CheckCircle2 size={17} /></span><div><strong>Apply FEFO rotation</strong><p>Use first-expiring stock first and monitor repeated waste in the historical records.</p></div></div>
-        </div>
-      </Panel>
-    </div>}
-
-    {selected && <Panel title={`${selected.name}: stock batches`} subtitle="Each delivery is its own batch with its own expiry date and cost. Waste and cooking use the first-expiring batch first." action={<button type="button" className="button-secondary" onClick={() => openForm(() => setDeliveryId(selected.id))}><Truck size={15} /> Add delivery</button>}>
-      {selected.batches.length === 0 ? <div className="empty-chart">No stock in any batch. Use “Add delivery” when new stock arrives.</div> : <div className="table-wrap">
-        <table className="batch-table">
-          <thead><tr><th>Batch</th><th>Expiry</th><th>Remaining</th><th>Unit cost</th><th>Risk</th><th>Value at risk</th><th><span className="sr-only">Actions</span></th></tr></thead>
-          <tbody>{selected.batches.map((batch) => <tr key={batch.id} className={batch.expired ? 'batch-expired' : ''}>
-            <td><div className="table-primary">{batch.batch_reference || `Batch #${batch.id}`}</div><div className="table-secondary">Received {formatDate(batch.received_date)}</div></td>
-            <td><div className="table-primary">{formatDate(batch.expiry_date)}</div><div className="table-secondary">{batch.expired ? 'Expired' : expiryText(batch.days_to_expiry)}</div></td>
-            <td>{round(batch.quantity_remaining)} <span className="muted">of {round(batch.quantity_received)} {selected.unit}</span></td>
-            <td>{formatLKR(batch.purchase_cost_per_unit)}</td>
-            <td><div className="risk-cell"><strong>{batch.risk_score}</strong><StatusBadge tone={riskTone(batch.risk_level)}>{batch.risk_level}</StatusBadge></div></td>
-            <td>{formatLKR(batch.value_at_risk)}</td>
-            <td className="row-actions"><button type="button" className="edit-item" title="Correct this batch" aria-label={`Correct batch ${batch.batch_reference || batch.id}`} onClick={() => openForm(() => setBatchEdit({ itemId: selected.id, batchId: batch.id }))}><Pencil size={16} /></button></td>
-          </tr>)}</tbody>
-        </table>
-      </div>}
-    </Panel>}
-
-    <Panel title="Generated inventory alerts" subtitle={`${alertRows.length} alerts across the current inventory records.`}>
-      <div className="alert-list">
-        {alertRows.length === 0 && <div className="empty-chart">No alerts right now.</div>}
-        {alertRows.map((alert) => <button className="alert-row" key={alert.id} type="button" onClick={() => setSelectedId(alert.item.id)}>
-          <span className={`alert-icon ${alert.tone}`}><AlertTriangle size={17} /></span>
-          <span className="alert-content"><strong>{alert.type}: {alert.item.name}</strong><small>{alert.message}</small></span>
-          <StatusBadge tone={alert.tone}>{alert.type}</StatusBadge>
-          <ArrowUpRight size={15} className="alert-arrow" />
-        </button>)}
-      </div>
-    </Panel>
-    <Notice>Stock, expiry dates, costs and waste records are stored in the database. Risk scores are transparent rules (expiry, unused share, recent waste), not a trained model; the presentation describes a future rules + ML hybrid engine with SHAP/LIME explanations.</Notice>
   </div>;
 }
 
@@ -507,17 +708,17 @@ function FinancialAnalysis({ version, change }) {
   };
 
   const periodLabel = period === 'day' ? 'today' : period === 'week' ? 'the last 7 days' : 'the last 30 days';
-  const periodSwitch = <div className="segmented-control" role="group" aria-label="Reporting period">{periodOptions.map((option) => <button key={option.id} className={period === option.id ? 'active' : ''} type="button" onClick={() => setPeriod(option.id)}>{option.label}</button>)}</div>;
-  const heading = <div className="subnav-row">
-    <div className="subnav-title"><span className="subnav-icon finance"><CircleDollarSign size={17} /></span><div><strong>AI cost &amp; savings calculator</strong><span>Financial view inside Component 2</span></div></div>
+  const periodSwitch = <div className="segmented-control" role="group" aria-label="Reporting period">{periodOptions.map((option) => <button key={option.id} className={period === option.id ? 'active' : ''} type="button" aria-pressed={period === option.id} onClick={() => setPeriod(option.id)}>{option.label}</button>)}</div>;
+  const heading = <div className="iv-subhead">
+    <div><h2>Cost &amp; savings calculator</h2><p>Financial view inside Component 2</p></div>
     {periodSwitch}
   </div>;
 
   if (!report) {
-    return <div className="page-stack">
+    return <div className="iv-stack">
       {heading}
       {loading && !error && <Notice><span role="status">Loading the cost &amp; savings report…</span></Notice>}
-      {error && <><Notice tone="warning">{error}</Notice><div><button type="button" className="button-secondary" onClick={() => setReload((count) => count + 1)}>Try again</button></div></>}
+      {error && <><Notice tone="warning">{error}</Notice><div><button type="button" className="iv-btn is-outline" onClick={() => setReload((count) => count + 1)}>Try again</button></div></>}
     </div>;
   }
 
@@ -530,7 +731,7 @@ function FinancialAnalysis({ version, change }) {
   const maxIngredient = Math.max(1, ...byIngredient.map((row) => row.cost));
   const maxTrend = Math.max(1, ...trend.map((row) => row.cost));
 
-  return <div className="page-stack">
+  return <div className="iv-stack">
     {heading}
     {error && <Notice tone="warning">{error}</Notice>}
     {loading && <Notice><span role="status">Updating the report…</span></Notice>}
@@ -603,12 +804,19 @@ function FinancialAnalysis({ version, change }) {
   </div>;
 }
 
-export default function InventoryRiskPage({ selectedDate }) {
-  const [section, setSection] = useState('risk');
+/* ------------------------------------------------------------------- page */
+export default function InventoryRiskPage({ selectedDate, user, onLogout, onOpenForecast }) {
+  const [tab, setTab] = useState('risk');
   const [overview, setOverview] = useState(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
   const [version, setVersion] = useState(0);
+  const [dishState, setDishState] = useState({ list: [], loading: true, error: '' });
+  const [cookDishId, setCookDishId] = useState(null);
+  const visited = useRef(new Set(['risk']));
+  const tabRefs = useRef({});
+  const isWide = useMediaQuery('(min-width: 1200px)');
+  visited.current.add(tab);
 
   const load = useCallback(async () => {
     try {
@@ -630,18 +838,71 @@ export default function InventoryRiskPage({ selectedDate }) {
     return result;
   }, [load]);
 
-  return <div className="page-stack inventory-theme">
-    <PageHeading
-      eyebrow="Component 02 · Detect risk before food is lost"
-      title="Inventory & waste risk"
-      description="Connect stock levels and expiry dates with forecast usage and historical waste. Use the same inventory context to understand recorded losses and possible savings."
-      actions={<div className="section-switch"><button type="button" className={section === 'risk' ? 'active' : ''} onClick={() => setSection('risk')}><ShieldAlert size={15} /> Risk overview</button><button type="button" className={section === 'finance' ? 'active' : ''} onClick={() => setSection('finance')}><CircleDollarSign size={15} /> Cost &amp; savings</button></div>}
-    />
-    {section === 'risk' && <StockPlannerPanel selectedDate={selectedDate} />}
-    {loading && <Notice><span role="status">Loading inventory…</span></Notice>}
-    {loadError && <div className="page-stack"><Notice tone="warning">{overview ? `Could not refresh the inventory: ${loadError}` : `Could not load the inventory: ${loadError}`}</Notice><div><button type="button" className="button-secondary" onClick={() => { setLoading(true); load(); }}>Try again</button></div></div>}
-    {overview && (section === 'risk'
-      ? <RiskOverview onOpenFinancials={() => setSection('finance')} overview={overview} version={version} change={change} />
-      : <FinancialAnalysis version={version} change={change} />)}
+  useEffect(() => {
+    let cancelled = false;
+    fetchInventoryDishes()
+      .then((list) => { if (!cancelled) setDishState({ list, loading: false, error: '' }); })
+      .catch((failure) => { if (!cancelled) setDishState((previous) => ({ ...previous, loading: false, error: failure.message })); });
+    return () => { cancelled = true; };
+  }, [version]);
+
+  const goTo = (id, { focus = false } = {}) => {
+    setTab(id);
+    if (focus) window.requestAnimationFrame(() => tabRefs.current[id]?.focus());
+  };
+  const onTabKeyDown = (event) => {
+    const index = TABS.findIndex((entry) => entry.id === tab);
+    let next = null;
+    if (event.key === 'ArrowRight') next = TABS[(index + 1) % TABS.length];
+    else if (event.key === 'ArrowLeft') next = TABS[(index + TABS.length - 1) % TABS.length];
+    else if (event.key === 'Home') next = TABS[0];
+    else if (event.key === 'End') next = TABS[TABS.length - 1];
+    if (!next) return;
+    event.preventDefault();
+    goTo(next.id, { focus: true });
+  };
+
+  const name = user?.full_name || '';
+
+  return <div className={`iv-page${tab === 'risk' && isWide ? ' has-card' : ''}`}>
+    <div className="iv-forest" aria-hidden="true" />
+
+    <header className="iv-header">
+      <div className="iv-brand"><img src="/smartplate-logo.svg" alt="" width="36" height="36" /><span>SmartPlate</span></div>
+      <nav className="iv-nav" aria-label="Main components">
+        <button type="button" className="iv-nav-link" onClick={onOpenForecast}>Demand forecast</button>
+        <button type="button" className="iv-nav-link is-active" aria-current="page">Inventory</button>
+      </nav>
+      <div className="iv-user">
+        <span className="iv-avatar" aria-hidden="true">{initialsOf(name)}</span>
+        <span className="iv-user-name">{name}</span>
+        <button type="button" className="iv-logout" onClick={onLogout} aria-label="Log out" title="Log out"><LogOut size={19} aria-hidden="true" /></button>
+      </div>
+    </header>
+
+    <section className="iv-hero-wrap" aria-label="Inventory summary">
+      <Hero overview={overview} loading={loading} loadError={loadError} />
+    </section>
+
+    <div className="iv-tabs" role="tablist" aria-label="Inventory sections" onKeyDown={onTabKeyDown}>
+      {TABS.map((entry) => <button type="button" key={entry.id} id={`iv-tab-${entry.id}`} ref={(node) => { tabRefs.current[entry.id] = node; }} role="tab" aria-selected={tab === entry.id} aria-controls={`iv-panel-${entry.id}`} tabIndex={tab === entry.id ? 0 : -1} className={`iv-tab${tab === entry.id ? ' is-active' : ''}`} onClick={() => goTo(entry.id)}>{entry.label}</button>)}
+    </div>
+
+    {(loading || loadError) && <div className="iv-status">
+      {loading && !loadError && !overview && <Callout><span role="status">Loading inventory…</span></Callout>}
+      {loadError && <><Callout tone="warning">{overview ? `Could not refresh the inventory: ${loadError}` : `Could not load the inventory: ${loadError}`}</Callout><div><button type="button" className="iv-btn is-outline" onClick={() => { setLoading(true); load(); }}>Try again</button></div></>}
+    </div>}
+
+    {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} change={change} dishState={dishState} onOpenCook={(dishId) => { setCookDishId(dishId); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
+
+    {visited.current.has('cook') && <div className="iv-content" role="tabpanel" id="iv-panel-cook" aria-labelledby="iv-tab-cook" hidden={tab !== 'cook'}>
+      <CookDishPanel items={overview?.items ?? null} dishState={dishState} dishId={cookDishId} setDishId={setCookDishId} onCook={(dishId, payload) => change(() => cookInventoryDish(dishId, payload))} />
+    </div>}
+    {visited.current.has('plan') && <div className="iv-content" role="tabpanel" id="iv-panel-plan" aria-labelledby="iv-tab-plan" hidden={tab !== 'plan'}>
+      <StockPlannerPanel selectedDate={selectedDate} />
+    </div>}
+    {visited.current.has('cost') && <div className="iv-content" role="tabpanel" id="iv-panel-cost" aria-labelledby="iv-tab-cost" hidden={tab !== 'cost'}>
+      <FinancialAnalysis version={version} change={change} />
+    </div>}
   </div>;
 }

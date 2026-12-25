@@ -54,7 +54,8 @@ function Dashboard({ user, onLogout }) {
     disconnected: 'Backend disconnected',
   }[backendStatus];
 
-  return <div className="app-shell">
+  const inventoryView = user.role === 'admin' && activeTab === 'inventory';
+  return <div className={`app-shell${inventoryView ? ' iv-shell' : ''}`}>
     <aside className="sidebar">
       <div className="brand-lockup"><BrandMark /><div><strong>SmartPlate</strong><span>Restaurant intelligence</span></div></div>
       <div className="workspace-switch"><span className="workspace-logo">GR</span><div><small>WORKSPACE</small><strong>Green Room Bistro</strong></div><span className="workspace-chevron">⌄</span></div>
@@ -79,11 +80,11 @@ function Dashboard({ user, onLogout }) {
       </header>
 
       <div className="content-area">
-        <WelcomeBanner user={user} section={activeSection} />
+        {!inventoryView && <WelcomeBanner user={user} section={activeSection} />}
 
         {user.role === 'admin' && <>
           <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} /></div>
-          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} /></div>
+          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} /></div>
         </>}
         {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}
       </div>
