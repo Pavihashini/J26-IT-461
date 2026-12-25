@@ -29,7 +29,7 @@ const ringOf = (listing) => Math.min(1, Math.max(0, listing.remainingSeconds / A
 const photoOf = (dishId) => `/images/menu-${dishId}.jpg`;
 
 /* A circular photo inside an SVG progress ring. The ring starts at 12 o'clock and has rounded ends. */
-function Plate({ src, alt = '', size, ring, thickness, gap, color = '#2a7a4f', track = '#dbe3de', className = '' }) {
+export function Plate({ src, alt = '', size, ring, thickness, gap, color = '#2a7a4f', track = '#dbe3de', className = '' }) {
   const radius = (size - thickness) / 2;
   const centre = size / 2;
   const inset = ((thickness + gap) / size) * 100;
