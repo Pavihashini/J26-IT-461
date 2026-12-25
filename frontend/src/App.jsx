@@ -161,5 +161,7 @@ export default function App() {
     }} />;
   }
 
+  if (session.user.role === 'user') return <SurplusBiddingPage key={session.user.id} user={session.user} onLogout={() => signOut()} />;
+
   return <Dashboard key={session.user.id} user={session.user} onLogout={() => signOut()} />;
 }

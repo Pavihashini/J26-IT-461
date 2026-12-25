@@ -1,178 +1,270 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { Activity, ArrowRight, BadgeCheck, Clock3, Gavel, PackageCheck, Percent, ShieldCheck, ShoppingBag, TimerReset, TrendingUp, Trophy, Users, Zap } from 'lucide-react';
-import { initialSurplusListings, ingredientCatalog } from '../data/mockData.js';
-import { BID_WINDOW, bidWindowState, formatHMS, formatLKR, maximumBid, startingBid, timeRemaining } from '../utils.js';
-import { FlowStrip, Notice, PageHeading, Panel, StatusBadge } from '../components/Shared.jsx';
+import React, { useEffect, useRef, useState } from 'react';
+import { Gavel, LogOut } from 'lucide-react';
+import { createMeals } from '../data/biddingData.js';
+import { BID_WINDOW, bidWindowState, formatHMS, maximumBid, startingBid } from '../utils.js';
+import { Plate } from './HomePage.jsx';
+import './SurplusBiddingPage.css';
 
-function clockNow() {
-  return new Date().toLocaleTimeString('en-LK', { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false });
+const WINDOW_SECONDS = (BID_WINDOW.closeMinutes - BID_WINDOW.openMinutes) * 60;
+const DEMO_START = [21, 6, 36]; // 9:06:36 PM, so 8:24 is left
+const QUICK_STEPS = [50, 100, 150];
+
+const rs = (amount) => `Rs. ${amount.toLocaleString('en-US')}`;
+const secondsOfDay = (date) => date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds();
+const bigClock = (seconds) => formatHMS(seconds).replace(/^0/, '');
+const clockLabel = (seconds) => {
+  const hour24 = Math.floor(seconds / 3600) % 24;
+  const minute = Math.floor((seconds % 3600) / 60);
+  return `${hour24 % 12 || 12}:${String(minute).padStart(2, '0')} ${hour24 >= 12 ? 'PM' : 'AM'}`;
+};
+const initialsOf = (name = '') => name.split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'U';
+
+/* What a meal looks like at a given time: only bids placed by now are visible. */
+function analyze(meal, nowSeconds, phase) {
+  const bids = meal.bids.filter((bid) => bid.at <= nowSeconds).sort((a, b) => b.at - a.at || b.seq - a.seq);
+  const start = startingBid(meal.mealPrice);
+  const max = maximumBid(meal.mealPrice);
+  const top = bids.reduce((best, bid) => (!best || bid.amount > best.amount ? bid : best), null);
+  const instantWin = bids.find((bid) => bid.amount >= max) || null;
+  const state = phase === 'before' ? 'before' : instantWin ? 'won' : phase === 'after' ? 'ended' : 'live';
+  return {
+    ...meal, bids, start, max, top, state,
+    highest: top ? top.amount : 0,
+    winner: instantWin || (phase === 'after' ? top : null),
+    minBid: top ? top.amount + 1 : start,
+  };
 }
 
-const noveltyItems = [
-  { icon: Zap, title: 'Automatic surplus listing', text: 'Triggered by Component 2. Surplus detected by inventory-risk analysis becomes a listing without manual entry.' },
-  { icon: Users, title: 'Real-time customer bidding', text: 'Customers compete on live surplus items, and the highest bid updates as bids arrive.' },
-  { icon: Clock3, title: 'Time-boxed auction', text: 'Each listing has a fixed bidding window, so unsold stock is resolved before it spoils.' },
-  { icon: TrendingUp, title: 'Dynamic pricing instead of fixed discounting', text: 'Demand sets the final price through bidding rather than a preset markdown.' },
-];
+const ringOf = (meal) => (meal.highest > 0 ? Math.min(1, Math.max(0, (meal.highest - meal.start) / (meal.max - meal.start))) : 0);
+const defaultBid = (meal) => (meal.highest > 0 ? Math.min(meal.max, meal.highest + 50) : meal.start);
+const whoWon = (bid) => (bid.mine ? 'You' : bid.bidder);
 
-export default function SurplusBiddingPage({ isActive = true }) {
-  const [listings, setListings] = useState(() => initialSurplusListings.map((item) => ({ ...item, bids: [...item.bids] })));
-  const [selectedId, setSelectedId] = useState('S-201');
-  const [bidInput, setBidInput] = useState(() => String(Math.min(maximumBid(initialSurplusListings[0].referencePrice), initialSurplusListings[0].highestBid + 50)));
-  const [bidError, setBidError] = useState('');
-  const [bidSuccess, setBidSuccess] = useState('');
+function checkBid(raw, meal, phase) {
+  if (meal.state === 'won' || meal.state === 'ended' || phase === 'after') return { error: 'This meal is closed, so it does not accept bids any more.' };
+  if (phase === 'before') return { error: `Bidding has not opened yet. Bids are accepted between ${BID_WINDOW.label}.` };
+  const text = raw.trim().replace(/,/g, '');
+  if (!text) return { error: `Enter your bid. You can bid any whole amount from ${rs(meal.minBid)} to ${rs(meal.max)}.` };
+  if (!/^\d+(\.\d+)?$/.test(text)) return { error: `Use numbers only, for example ${meal.minBid}. You can bid any whole amount from ${rs(meal.minBid)} to ${rs(meal.max)}.` };
+  if (text.includes('.')) return { error: `Bids must be whole rupees, with no cents. You can bid any whole amount from ${rs(meal.minBid)} to ${rs(meal.max)}.` };
+  const amount = Number(text);
+  if (amount < meal.minBid) {
+    return { error: meal.highest > 0
+      ? `Your bid must be more than the highest bid of ${rs(meal.highest)}. You can bid from ${rs(meal.minBid)} to ${rs(meal.max)}.`
+      : `The lowest bid is ${rs(meal.start)}, which is 20% of the meal price. You can bid from ${rs(meal.start)} to ${rs(meal.max)}.` };
+  }
+  if (amount > meal.max) return { error: `The highest bid allowed is ${rs(meal.max)}, which is 30% off the meal price. You can bid from ${rs(meal.minBid)} to ${rs(meal.max)}.` };
+  return { amount };
+}
 
-  const [now, setNow] = useState(() => new Date());
-  const [demoOverride, setDemoOverride] = useState(false);
+export default function SurplusBiddingPage({ user, onLogout }) {
+  const [meals, setMeals] = useState(createMeals);
+  const [selectedId, setSelectedId] = useState('chicken-biryani');
+  const [bidInput, setBidInput] = useState('');
+  const [error, setError] = useState('');
+  const [success, setSuccess] = useState('');
+  const [demo, setDemo] = useState(true);
+  const [, setTick] = useState(0);
+  const demoStart = useRef(Date.now());
+  const bidCounter = useRef(1000);
+  const panelRef = useRef(null);
 
   useEffect(() => {
-    if (!isActive) return undefined;
-    const timer = window.setInterval(() => setNow(new Date()), 1000);
+    const timer = window.setInterval(() => setTick((value) => value + 1), 1000);
     return () => window.clearInterval(timer);
-  }, [isActive]);
+  }, []);
 
-  const windowState = bidWindowState(now);
-  const windowLive = demoOverride || windowState.phase === 'open';
-  const canBid = (listing) => listing.status === 'open' && windowLive;
-  const countdownText = (listing) => {
-    if (listing.status !== 'open') return 'Ended';
-    if (demoOverride) return 'Demo mode';
-    if (windowState.phase === 'open') return timeRemaining(windowState.seconds);
-    if (windowState.phase === 'before') return `Opens in ${formatHMS(windowState.seconds)}`;
-    return 'Closed today';
+  const currentDate = () => (demo
+    ? new Date(2000, 0, 1, DEMO_START[0], DEMO_START[1], DEMO_START[2] + Math.floor((Date.now() - demoStart.current) / 1000))
+    : new Date());
+
+  const date = currentDate();
+  const nowSeconds = secondsOfDay(date);
+  const { phase, seconds } = bidWindowState(date);
+  const view = meals.map((meal) => analyze(meal, nowSeconds, phase));
+  const selected = view.find((meal) => meal.id === selectedId) || view[0];
+  const openCount = view.filter((meal) => meal.state === 'live' || meal.state === 'before').length;
+
+  // Typed amount, for the marker and the button label.
+  const typed = /^\d+$/.test(bidInput.trim().replace(/,/g, '')) ? Number(bidInput.trim().replace(/,/g, '')) : null;
+  const span = selected.max - selected.start;
+  const fillPercent = selected.highest > 0 ? Math.min(100, Math.max(0, ((selected.highest - selected.start) / span) * 100)) : 0;
+  const markerAmount = typed ?? (selected.highest || selected.start);
+  const markerPercent = Math.min(100, Math.max(0, ((markerAmount - selected.start) / span) * 100));
+  const quickAmounts = (selected.highest > 0
+    ? QUICK_STEPS.map((step) => selected.highest + step)
+    : [selected.start, selected.start + 50, selected.start + 100]).filter((amount) => amount <= selected.max);
+
+  const resetMessages = () => { setError(''); setSuccess(''); };
+
+  const chooseMeal = (meal) => {
+    setSelectedId(meal.id);
+    setBidInput(String(defaultBid(meal)));
+    resetMessages();
+    if (window.matchMedia('(max-width: 899px)').matches) {
+      const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      panelRef.current?.scrollIntoView({ behavior: reduced ? 'auto' : 'smooth', block: 'start' });
+    }
   };
 
-  const selected = listings.find((item) => item.id === selectedId) || listings[0];
-  const linkedIngredient = ingredientCatalog.find((item) => item.id === selected.sourceIngredientId);
-  const minBid = selected.highestBid ? selected.highestBid + 1 : startingBid(selected.referencePrice);
-  const maxBid = maximumBid(selected.referencePrice);
-  const currentWinner = useMemo(() => selected.bids.length ? [...selected.bids].sort((a, b) => b.amount - a.amount)[0] : null, [selected.bids]);
-  const openListings = listings.filter((item) => item.status === 'open').length;
-  const totalBids = listings.reduce((sum, listing) => sum + listing.bids.length, 0);
-
-  const chooseListing = (listing) => {
-    setSelectedId(listing.id);
-    setBidInput(String(Math.min(maximumBid(listing.referencePrice), listing.highestBid ? listing.highestBid + 50 : startingBid(listing.referencePrice))));
-    setBidError('');
-    setBidSuccess('');
+  const toggleDemo = () => {
+    const next = !demo;
+    setDemo(next);
+    resetMessages();
+    if (next) {
+      demoStart.current = Date.now();
+      const fresh = createMeals();
+      setMeals(fresh);
+      const meal = analyze(fresh.find((item) => item.id === selectedId) || fresh[0], DEMO_START[0] * 3600 + DEMO_START[1] * 60 + DEMO_START[2], 'open');
+      setBidInput(String(defaultBid(meal)));
+    }
   };
 
-  const placeBid = (event) => {
-    event.preventDefault();
-    const amount = Number(bidInput);
-    if (selected.status !== 'open') {
-      setBidError('This auction has ended. Additional bids are not accepted.');
-      setBidSuccess('');
-      return;
+  // Set the starting amount once, for the first meal shown.
+  useEffect(() => { setBidInput(String(defaultBid(selected))); }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const submitBid = (raw) => {
+    const moment = currentDate();
+    const at = secondsOfDay(moment);
+    const state = bidWindowState(moment);
+    const meal = analyze(meals.find((item) => item.id === selected.id), at, state.phase);
+    const result = checkBid(raw, meal, state.phase);
+    if (result.error) { setError(result.error); setSuccess(''); return; }
+    const { amount } = result;
+    bidCounter.current += 1;
+    const bid = { id: `you-${bidCounter.current}`, bidder: 'You', amount, at, seq: bidCounter.current, mine: true };
+    setMeals((previous) => previous.map((item) => (item.id === meal.id ? { ...item, bids: [...item.bids, bid] } : item)));
+    setError('');
+    if (amount >= meal.max) {
+      setSuccess(`You won ${meal.name} for ${rs(amount)}. The bid reached the maximum, so this meal is now closed.`);
+    } else {
+      setSuccess(`Your bid of ${rs(amount)} was placed. You are the highest bidder for ${meal.name}.`);
+      setBidInput(String(Math.min(meal.max, amount + 50)));
     }
-    if (!windowLive) {
-      setBidError(`Bids are only accepted between ${BID_WINDOW.label}.`);
-      setBidSuccess('');
-      return;
-    }
-    if (!Number.isFinite(amount) || amount < minBid) {
-      setBidError(selected.highestBid ? `Enter a bid greater than ${formatLKR(selected.highestBid)}.` : `The starting bid is ${formatLKR(minBid)}.`);
-      setBidSuccess('');
-      return;
-    }
-    if (amount > maxBid) {
-      setBidError(`The maximum bid is ${formatLKR(maxBid)} (30% off the meal price).`);
-      setBidSuccess('');
-      return;
-    }
-    const bid = { id: `local-${Date.now()}`, bidder: 'You (demo)', amount, at: clockNow() };
-    const reachedMax = amount >= maxBid;
-    setListings((previous) => previous.map((listing) => listing.id === selected.id ? { ...listing, highestBid: amount, bids: [bid, ...listing.bids], status: reachedMax ? 'closed' : listing.status } : listing));
-    setBidError('');
-    setBidSuccess(reachedMax ? `Your bid of ${formatLKR(amount)} reached the maximum, so you won this meal and the auction is closed.` : `Your mock bid of ${formatLKR(amount)} was added to this local demonstration.`);
   };
 
-  const closeSelected = () => {
-    setListings((previous) => previous.map((listing) => listing.id === selected.id ? { ...listing, status: 'closed' } : listing));
-    setBidError('');
-    setBidSuccess('The demonstration bidding window has been closed.');
+  const clockHeading = phase === 'open'
+    ? { big: bigClock(seconds), text: 'left to bid tonight', sub: openCount === 0 ? 'Every meal has been won.' : `All ${openCount} ${openCount === 1 ? 'meal closes' : 'meals close together'} at ${clockLabel(BID_WINDOW.closeMinutes * 60)}.` }
+    : phase === 'before'
+      ? { big: bigClock(seconds), text: 'until bidding opens', sub: `Bidding runs ${BID_WINDOW.label}. All ${openCount} meals show their starting price.` }
+      : { big: null, text: 'Bidding is closed for tonight', sub: 'The highest bid won each meal that had bids.' };
+  const elapsed = phase === 'open' ? WINDOW_SECONDS - seconds : phase === 'after' ? WINDOW_SECONDS : 0;
+
+  const resultBlock = () => {
+    if (selected.state === 'won') {
+      return <div className="bd-result"><strong>{selected.winner.mine ? 'You won this meal' : `Won by ${selected.winner.bidder}`}</strong><p>{whoWon(selected.winner)} bid {rs(selected.winner.amount)}, the maximum, so the meal closed at once.</p></div>;
+    }
+    if (selected.state === 'ended') {
+      return selected.winner
+        ? <div className="bd-result"><strong>{selected.winner.mine ? 'You won this meal' : `Won by ${selected.winner.bidder}`}</strong><p>Bidding has ended. The highest bid was {rs(selected.winner.amount)}.</p></div>
+        : <div className="bd-result"><strong>No winner</strong><p>Bidding has ended and nobody placed a bid on this meal.</p></div>;
+    }
+    return <div className="bd-result"><strong>Bidding opens at {clockLabel(BID_WINDOW.openMinutes * 60)}</strong><p>The lowest bid will be {rs(selected.start)} and the highest {rs(selected.max)}.</p></div>;
   };
 
-  return <div className="page-stack">
-    <PageHeading
-      eyebrow="Component 03 · Recover value from unavoidable surplus"
-      title="Time limited surplus food bidding and recovery"
-      description="Simulate an automatically-created surplus listing, accept valid bids for a limited time, and award the item to the highest valid bid when the window closes."
-      actions={<span className="live-demo-label"><span className="pulse-dot" /> Local demo timer</span>}
-    />
+  return <div className="bd-page">
+    <section className="bd-hero">
+      <div className="bd-wrap">
+        <header className="bd-topbar">
+          <div className="bd-brand"><img src="/smartplate-logo.svg" alt="" width="36" height="36" /><span>SmartPlate</span></div>
+          <div className="bd-user">
+            <span className="bd-avatar" aria-hidden="true">{initialsOf(user?.full_name)}</span>
+            <span className="bd-user-name">{user?.full_name}</span>
+            <button type="button" className="bd-icon-button" onClick={onLogout} aria-label="Log out" title="Log out"><LogOut size={20} /></button>
+          </div>
+        </header>
 
-    <div className="stats-grid three">
-      <article className="stat-card"><div className="stat-icon green"><ShoppingBag size={19} /></div><div className="stat-body"><div className="stat-label">Demo surplus listings</div><div className="stat-value">{listings.length}</div><div className="stat-detail">Linked to inventory-risk scenarios</div></div></article>
-      <article className="stat-card"><div className="stat-icon blue"><Activity size={19} /></div><div className="stat-body"><div className="stat-label">Open auctions</div><div className="stat-value">{openListings}</div><div className="stat-detail">Countdown runs locally in this tab</div></div></article>
-      <article className="stat-card"><div className="stat-icon orange"><Gavel size={19} /></div><div className="stat-body"><div className="stat-label">Bid activity</div><div className="stat-value">{totalBids}</div><div className="stat-detail">Includes seeded and user demo bids</div></div></article>
-    </div>
-
-    <section className={`window-banner ${windowLive ? 'live' : ''}`} aria-label="Bidding window">
-      <div className="window-icon"><Clock3 size={22} /></div>
-      <div className="window-copy">
-        <strong>Bidding window · {BID_WINDOW.label}</strong>
-        <span>{demoOverride ? 'Demo mode is on, so bids are accepted at any time.' : windowState.phase === 'open' ? `Open now. ${timeRemaining(windowState.seconds)} left to bid.` : windowState.phase === 'before' ? `Opens in ${formatHMS(windowState.seconds)}. Come back at 9:00 PM to bid.` : 'Closed for today. Bidding reopens at 9:00 PM tomorrow.'}</span>
+        <div className="bd-timer">
+          <div className="bd-timer-row">
+            {clockHeading.big && <span className="bd-big-clock">{clockHeading.big}</span>}
+            <div className="bd-timer-text">
+              <h1>{clockHeading.text}</h1>
+              <p>{clockHeading.sub}</p>
+            </div>
+          </div>
+          <div className="bd-progress" role="progressbar" aria-label="Bidding time used" aria-valuemin="0" aria-valuemax={WINDOW_SECONDS} aria-valuenow={elapsed}><span style={{ width: `${(elapsed / WINDOW_SECONDS) * 100}%` }} /></div>
+          <div className="bd-progress-labels" aria-hidden="true"><span>9:00 PM</span><span>9:05</span><span>9:10</span><span>9:15 PM</span></div>
+        </div>
       </div>
-      <div className="window-rules"><span><Percent size={13} /> Start at 20% of price</span><span><TrendingUp size={13} /> Max bid 70% (30% off)</span></div>
-      <label className="demo-toggle"><input type="checkbox" checked={demoOverride} onChange={(event) => { setDemoOverride(event.target.checked); setBidError(''); setBidSuccess(''); }} /><span className="toggle-track" /> Demo: ignore time window</label>
     </section>
 
-    <Panel className="process-panel" title="Surplus recovery workflow" subtitle="Second prevention layer: recover value if some surplus remains despite demand and inventory planning.">
-      <FlowStrip items={['Surplus detected', 'Listing created', 'Timed bidding', 'Highest valid bid wins']} />
-    </Panel>
-
-    <Panel className="novelty-panel" title="Research novelty" subtitle="What makes this component different from conventional markdown-based surplus handling.">
-      <div className="novelty-grid">
-        {noveltyItems.map(({ icon: Icon, title, text }) => <article className="novelty-card" key={title}><span className="novelty-icon"><Icon size={18} /></span><div><strong>{title}</strong><p>{text}</p></div></article>)}
-      </div>
-    </Panel>
-
-    <div className="auction-layout">
-      <Panel title="Surplus listings" subtitle="Choose a mock listing to view and place a bid." className="listing-panel">
-        <div className="listing-list">
-          {listings.map((listing) => {
-            const winner = listing.bids.length ? [...listing.bids].sort((a, b) => b.amount - a.amount)[0] : null;
-            return <button type="button" className={`listing-card ${selected.id === listing.id ? 'selected' : ''} ${listing.status === 'closed' ? 'is-closed' : ''}`} key={listing.id} onClick={() => chooseListing(listing)}>
-              <div className="listing-card-top"><span className="food-thumb"><PackageCheck size={21} /></span><StatusBadge tone={listing.status === 'open' ? 'green' : 'neutral'}>{listing.status === 'open' ? 'Bidding open' : 'Closed'}</StatusBadge></div>
-              <strong>{listing.name}</strong><span className="listing-quantity">{listing.quantity}</span>
-              <div className="listing-price-grid"><div><small>Meal price</small><b>{formatLKR(listing.referencePrice)}</b></div><div><small>Highest bid</small><b>{listing.highestBid ? formatLKR(listing.highestBid) : 'No bids'}</b></div></div>
-              <div className="listing-range"><Percent size={13} /> Bid range {formatLKR(startingBid(listing.referencePrice))} – {formatLKR(maximumBid(listing.referencePrice))}</div>
-              <div className="listing-bottom"><span><Clock3 size={14} /> {countdownText(listing)}</span>{listing.status === 'closed' && <small>{winner ? `Winner ${winner.bidder}` : 'No bids received'}</small>}</div>
-            </button>;
-          })}
-        </div>
-      </Panel>
-
-      <div className="auction-detail-column">
-        <Panel className="auction-detail-panel" title="Live bidding room" subtitle="Bids and countdown are managed by React state in this browser only.">
-          <div className="auction-item-heading"><div className="auction-item-icon"><ShoppingBag size={23} /></div><div><span className="eyebrow">{selected.id} · {selected.quantity}</span><h2>{selected.name}</h2><p>Meal price: <strong>{formatLKR(selected.referencePrice)}</strong></p></div><StatusBadge tone={canBid(selected) ? 'green' : 'neutral'}>{selected.status !== 'open' ? 'Closed' : canBid(selected) ? 'Bidding open' : 'Window closed'}</StatusBadge></div>
-          <div className="bid-highlight-grid"><div><span>Current highest bid</span><strong>{selected.highestBid > 0 ? formatLKR(selected.highestBid) : 'No bids yet'}</strong><small>{currentWinner ? `Leading: ${currentWinner.bidder}` : 'Waiting for the first valid bid'}</small></div><div className={`countdown-box ${canBid(selected) && !demoOverride ? '' : 'closed'}`}><Clock3 size={17} /><span>{selected.status !== 'open' ? 'Bidding ended' : demoOverride ? 'Demo mode' : windowState.phase === 'open' ? 'Time remaining' : windowState.phase === 'before' ? 'Window opens in' : 'Closed for today'}</span><strong>{selected.status !== 'open' ? '00:00' : demoOverride ? 'Open' : windowState.phase === 'open' ? timeRemaining(windowState.seconds) : windowState.phase === 'before' ? formatHMS(windowState.seconds) : '00:00'}</strong></div></div>
-          <div className="source-link-note"><span className={`risk-bullet ${linkedIngredient?.risk === 'High' ? 'high' : 'medium'}`} /><div><strong>Inventory context</strong><p>{selected.sourceLabel}. This listing is a predefined example related to Component 2; it is not automatically generated by a live risk service.</p></div></div>
-
-          <div className="bid-range-strip">
-            <div><small>Starting bid</small><b>{formatLKR(startingBid(selected.referencePrice))}</b><span>20% of meal price</span></div>
-            <div className="range-bar" aria-hidden="true"><i style={{ width: `${selected.highestBid ? Math.min(100, Math.max(4, ((selected.highestBid - startingBid(selected.referencePrice)) / (maxBid - startingBid(selected.referencePrice))) * 100)) : 0}%` }} /></div>
-            <div className="range-max"><small>Maximum bid</small><b>{formatLKR(maxBid)}</b><span>30% discount</span></div>
+    <div className="bd-wrap bd-layout">
+      <aside className="bd-panel" ref={panelRef} aria-label={`Bid on ${selected.name}`}>
+        <div className="bd-panel-head">
+          <Plate className="bd-panel-plate" src={selected.image} alt="" size={112} ring={ringOf(selected)} thickness={5} gap={5} color="#f2b632" />
+          <div>
+            <h2>{selected.name}</h2>
+            <p className="bd-muted">{selected.quantity}, meal price {rs(selected.mealPrice)}</p>
           </div>
+        </div>
 
-          <form className="bid-form" onSubmit={placeBid} noValidate>
-            <label htmlFor="bid-amount">Your bid amount (LKR)</label>
-            <div className="bid-input-row"><div className="currency-input"><span>Rs.</span><input id="bid-amount" type="number" min={minBid} max={maxBid} step="1" value={bidInput} onChange={(event) => { setBidInput(event.target.value); setBidError(''); setBidSuccess(''); }} disabled={!canBid(selected)} /></div><button className="button-primary" type="submit" disabled={!canBid(selected)}><Gavel size={16} /> Place bid</button></div>
-            <div className="form-helper">{!windowLive && selected.status === 'open' ? `Bidding is only open ${BID_WINDOW.label}.` : selected.highestBid ? `Bid between ${formatLKR(minBid)} and ${formatLKR(maxBid)}. Reaching ${formatLKR(maxBid)} wins the meal instantly.` : `Place a bid between ${formatLKR(minBid)} and ${formatLKR(maxBid)}.`}</div>
-            {bidError && <div className="form-message error" role="alert">{bidError}</div>}
-            {bidSuccess && <div className="form-message success" role="status">{bidSuccess}</div>}
-            {selected.status === 'open' && windowLive && <button className="text-button close-auction" type="button" onClick={closeSelected}><TimerReset size={14} /> End this demo auction now</button>}
-          </form>
+        <div className="bd-highest-row">
+          <div>
+            <p className="bd-muted">{selected.top ? `Highest bid, ${whoWon(selected.top)}` : 'No bids yet'}</p>
+            <p className="bd-highest">{selected.top ? rs(selected.highest) : rs(selected.start)}</p>
+          </div>
+          <div className="bd-instant">
+            <p className="bd-muted">Wins instantly</p>
+            <p className="bd-instant-amount">{rs(selected.max)}</p>
+          </div>
+        </div>
 
-          {selected.status === 'closed' && <div className={`auction-result ${currentWinner ? 'has-winner' : 'no-winner'}`}><div className="result-icon">{currentWinner ? <Trophy size={21} /> : <Clock3 size={21} />}</div><div><strong>{currentWinner ? 'Auction complete — highest valid bid wins' : 'Auction closed — no bids received'}</strong><p>{currentWinner ? `${currentWinner.bidder} leads at ${formatLKR(currentWinner.amount)} for ${selected.quantity}. This is the highest valid bid recorded in the demo.` : 'No valid bids were placed before the bidding window closed, so there is no winner.'}</p></div></div>}
-        </Panel>
+        <div className="bd-range" aria-hidden="true">
+          <span className="bd-range-fill" style={{ width: `${fillPercent}%` }} />
+          {selected.state === 'live' && <span className="bd-range-marker" style={{ left: `${markerPercent}%` }} />}
+        </div>
+        <div className="bd-range-labels"><span>Starts at {rs(selected.start)}</span><span>Bids stop at 30% off</span></div>
 
-        <Panel title="Recent bid activity" subtitle={`${selected.bids.length} bid${selected.bids.length === 1 ? '' : 's'} in this listing's local history.`}>
-          {selected.bids.length ? <div className="bid-activity-list">{[...selected.bids].sort((a, b) => b.at.localeCompare(a.at)).map((bid, index) => <div className="bid-activity-row" key={bid.id}><span className={`bid-avatar ${bid.bidder === 'You (demo)' ? 'you' : ''}`}>{bid.bidder === 'You (demo)' ? 'Y' : bid.bidder.replace(/\D/g, '').slice(-2) || 'C'}</span><div className="bid-activity-main"><strong>{bid.bidder}</strong><small>{bid.at}{index === 0 && bid.amount === selected.highestBid ? ' · Most recent' : ''}</small></div><strong className="bid-activity-amount">{formatLKR(bid.amount)}</strong>{bid.amount === selected.highestBid && <BadgeCheck size={17} className="highest-icon" />}</div>)}</div> : <div className="empty-chart">No valid bids were submitted for this listing.</div>}
-        </Panel>
-      </div>
+        {selected.state === 'live' ? <form className="bd-form" onSubmit={(event) => { event.preventDefault(); submitBid(bidInput); }} noValidate>
+          <label htmlFor="bd-bid-input" className="bd-label">Your bid</label>
+          <div className={`bd-input-wrap ${error ? 'has-error' : ''}`}>
+            <span aria-hidden="true">Rs.</span>
+            <input id="bd-bid-input" type="text" inputMode="numeric" autoComplete="off" value={bidInput} onChange={(event) => { setBidInput(event.target.value); resetMessages(); }} aria-invalid={Boolean(error)} aria-describedby="bd-helper bd-error" />
+          </div>
+          <p id="bd-helper" className="bd-helper">Type any amount from <b>{rs(selected.minBid)}</b> to <b>{rs(selected.max)}</b></p>
+          <div className="bd-quick">
+            {quickAmounts.map((amount) => <button type="button" key={amount} onClick={() => { setBidInput(String(amount)); resetMessages(); }}>{rs(amount)}</button>)}
+          </div>
+          <button type="submit" className="bd-bid-button"><Gavel size={22} aria-hidden="true" /> {typed !== null ? `Bid ${rs(typed)}` : 'Place bid'}</button>
+          <button type="button" className="bd-win-button" onClick={() => { setBidInput(String(selected.max)); submitBid(String(selected.max)); }}>Win now for {rs(selected.max)}</button>
+        </form> : resultBlock()}
+
+        <div className="bd-messages">
+          <p id="bd-error" className="bd-error" role="alert">{error}</p>
+          <p className="bd-success" role="status">{success}</p>
+        </div>
+
+        <h3 className="bd-bids-title">Bids so far</h3>
+        {selected.bids.length ? <ul className="bd-bids">
+          {selected.bids.map((bid) => <li key={bid.id} className={selected.top && bid.id === selected.top.id ? 'is-top' : ''}>
+            <span>{bid.bidder}</span><span className="bd-bid-time">{clockLabel(bid.at)}</span><span className="bd-bid-amount">{rs(bid.amount)}</span>
+          </li>)}
+        </ul> : <p className="bd-muted bd-no-bids">No bids yet.</p>}
+      </aside>
+
+      <main className="bd-meals-area">
+        <ul className="bd-meals">
+          {view.map((meal) => {
+            const isSelected = meal.id === selected.id;
+            const closed = meal.state === 'won' || meal.state === 'ended';
+            return <li key={meal.id}>
+              <button type="button" className={`bd-meal ${closed ? 'is-closed' : ''}`} aria-pressed={isSelected} onClick={() => chooseMeal(meal)}>
+                <Plate className="bd-meal-plate" src={meal.image} alt="" size={320} ring={ringOf(meal)} thickness={8} gap={8} color={isSelected ? '#f2b632' : '#2a7a4f'} />
+                <span className="bd-meal-line"><span className="bd-meal-name">{meal.name}</span>{isSelected && <span className="bd-selected">Selected</span>}</span>
+                <span className="bd-meal-line bd-muted">
+                  <span>{meal.quantity}</span>
+                  <span>{meal.winner ? `Won by ${whoWon(meal.winner)}` : meal.highest > 0 ? <>Highest <b>{rs(meal.highest)}</b></> : <>Starts at <b>{rs(meal.start)}</b></>}</span>
+                </span>
+              </button>
+            </li>;
+          })}
+        </ul>
+        <p className="bd-ring-note">The ring shows how close the highest bid is to the instant win price.</p>
+      </main>
     </div>
 
-    <Notice>The 9:00–9:15 PM window uses this device's clock. Countdowns, bidder identities, and bid updates are simulated in the browser. This prototype does not use WebSockets, does not connect multiple customers, and does not process real payments or reservations.</Notice>
+    <footer className="bd-wrap bd-footer">
+      <p>Demo: bids and customers are simulated in this browser. No payment is taken.</p>
+      <button type="button" role="switch" aria-checked={demo} className="bd-switch" onClick={toggleDemo}><span className="bd-switch-track" aria-hidden="true" /> Demo mode</button>
+    </footer>
   </div>;
 }
