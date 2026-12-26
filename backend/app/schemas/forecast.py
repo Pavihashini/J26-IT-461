@@ -90,3 +90,46 @@ class CustomerSuggestion(BaseModel):
     model: str
     average_error_percent: float | None = None
     warning: str
+
+
+class DishGroupForecast(BaseModel):
+    name: str
+    predicted: int
+    low: int
+    high: int
+    split: bool  # False: the group is not split into dishes on the page
+
+
+class DishForecastItem(BaseModel):
+    id: str
+    group: str
+    expected: int
+    suggested: int
+    in_data: bool  # False: not in the sales data (biryani), estimated from the fried rice forecast
+
+
+class DishEffects(BaseModel):
+    """Factors against an average day, for example 1.153 means 15.3% more."""
+
+    weekday: float
+    weather: float
+    holiday: float
+    season: float
+
+
+class DishDayForecast(BaseModel):
+    date: date
+    weekday: str
+    groups: list[DishGroupForecast]
+    dishes: list[DishForecastItem]
+    effects: DishEffects
+
+
+class DishForecastResponse(BaseModel):
+    restaurant_name: str
+    weather: str
+    holiday_date: date | None = None
+    suggested_buffer_percent: int
+    shares_note: str | None = None
+    days: list[DishDayForecast]
+    metrics: dict | None = None

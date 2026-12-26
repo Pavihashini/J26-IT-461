@@ -109,6 +109,13 @@ export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
 }
 
+export function fetchDishForecast({ restaurant_name, start_date, weather, holiday_date, days }) {
+  const params = new URLSearchParams({ restaurant_name, start_date, days: String(days) });
+  if (weather) params.set('weather', weather);
+  if (holiday_date) params.set('holiday_date', holiday_date);
+  return requestJson(`/api/forecast/dishes?${params}`);
+}
+
 export function fetchCustomerSuggestion({ restaurant_name, forecast_date, weather, is_holiday }) {
   const params = new URLSearchParams({ restaurant_name, forecast_date, is_holiday: String(Boolean(is_holiday)) });
   if (weather) params.set('weather', weather);

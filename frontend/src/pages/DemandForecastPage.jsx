@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { ChevronDown, Cloud, CloudRain, Info, Loader2, LogOut, Minus, Plus, Sun } from 'lucide-react';
 import { initialDishes, ingredientCatalog, todayISO } from '../data/mockData.js';
 import { menuCategories } from '../data/restaurantMenu.js';
-import { fetchCustomerSuggestion, fetchForecastOptions } from '../services/api.js';
+import { fetchCustomerSuggestion, fetchDishForecast, fetchForecastOptions } from '../services/api.js';
 import IngredientForecastPanel from '../components/IngredientForecastPanel.jsx';
 import Dialog from '../components/FcDialog.jsx';
 import { Plate } from './HomePage.jsx';
@@ -18,7 +18,7 @@ const TABS = [
   { id: 'ingredients', label: 'Ingredients needed' },
   { id: 'daily', label: 'Daily use forecast' },
 ];
-const NOTICE = 'The dish forecasts, guest counts, and recipe quantities above are demonstration data. Ingredient amounts are calculated from the average use per customer and the expected customers, which a Ridge Regression model predicts. Daily figures are estimates, not recorded sales, so this demonstrates the method rather than proving real-world accuracy.';
+const NOTICE = 'Menu group sales are predicted by a Poisson Regression model trained on estimated daily sales. The split into single dishes, the biryani numbers and the recipe amounts are sample assumptions. Ingredient amounts are calculated from the average use per customer and the expected customers, which a Ridge Regression model predicts. Daily figures are estimates, not recorded sales, so this demonstrates the method rather than proving real-world accuracy.';
 const DEFAULT_WEATHER = ['Sunny', 'Cloudy', 'Rainy'];
 
 /* ----------------------------------------------------------------- helpers */
@@ -34,22 +34,44 @@ const count = (value) => Number(value).toLocaleString('en-LK');
 const portionWord = (value) => (value === 1 ? 'portion' : 'portions');
 const clampPortions = (value) => Math.max(0, Math.min(999, Math.round(value)));
 
-// Saturday and Sunday sell most, Friday a little more, Monday less; other days follow the usual sales.
-function weekdayFactor(iso) {
-  const day = noon(iso).getDay();
-  if (day === 0 || day === 6) return 1.12;
-  if (day === 5) return 1.06;
-  if (day === 1) return 0.94;
-  return 1;
-}
-const expectedOf = (dish, factor) => Math.max(1, Math.round(dish.predicted * factor));
-const suggestedOf = (dish, factor) => Math.ceil(dish.predicted * factor * (1 + dish.safetyPercent / 100));
-const expectedTotal = (iso) => { const factor = weekdayFactor(iso); return initialDishes.reduce((sum, dish) => sum + expectedOf(dish, factor), 0); };
+// The five menu groups of the model, in the order of the page.
+const GROUP_LABELS = {
+  'Rice and curry portions': 'Rice and curry',
+  'Fried rice portions': 'Fried rice',
+  'Kottu/roti portions': 'Kottu and roti',
+  'Short eats portions': 'Short eats',
+  'Beverage servings': 'Drinks',
+};
+const groupLabel = (name) => GROUP_LABELS[name] || name;
+const groupRank = (name) => { const index = Object.keys(GROUP_LABELS).indexOf(name); return index === -1 ? 99 : index; };
+const sumExpected = (day) => day.dishes.reduce((sum, dish) => sum + dish.expected, 0);
 
-function changeText(weekday, factor) {
+function percentText(factor) {
   const percent = Math.round(Math.abs(factor - 1) * 100);
-  if (percent === 0) return `${weekday}, no change`;
-  return `${weekday}, ${factor > 1 ? 'up' : 'down'} ${percent}%`;
+  return percent === 0 ? 'no change' : `${factor > 1 ? 'up' : 'down'} ${percent}%`;
+}
+
+// The expected orders of a dish built up from the model effects: an average day, then the weekday, then all other
+// effects together, named after the strongest. The last bar is always the expected number.
+function buildUp(effects, expected, weekday, weather) {
+  const others = { weather: effects.weather, holiday: effects.holiday, season: effects.season };
+  const otherFactor = others.weather * others.holiday * others.season;
+  const average = expected / (effects.weekday * otherFactor);
+  const strongest = Object.keys(others).sort((a, b) => Math.abs(Math.log(others[b])) - Math.abs(Math.log(others[a])))[0];
+  const names = { weather: 'Weather', holiday: 'Holiday', season: 'Season' };
+  const sentence = {
+    weather: `${weather} weather, ${percentText(others.weather)}`,
+    holiday: others.holiday === 1 ? 'No holiday' : `Holiday, ${percentText(others.holiday)}`,
+    season: `Season, ${percentText(others.season)}`,
+  };
+  return {
+    bars: [
+      { key: 'average', value: Math.round(average), label: 'Average day', tone: 'is-usual' },
+      { key: 'weekday', value: Math.round(average * effects.weekday), label: `${weekday}, ${percentText(effects.weekday)}`, tone: 'is-base' },
+      { key: 'rest', value: expected, label: `${names[strongest]}, ${percentText(otherFactor)}`, tone: 'is-day' },
+    ],
+    notes: Object.keys(others).filter((key) => key !== strongest).map((key) => sentence[key]),
+  };
 }
 
 function amountText(value, unit) {
@@ -124,12 +146,7 @@ function DishTile({ row, selected, maxExpected, onChoose }) {
   </li>;
 }
 
-function WhyBars({ row, weekday, factor }) {
-  const bars = [
-    { key: 'usual', value: row.dish.historical, label: 'Usual sales', tone: 'is-usual' },
-    { key: 'base', value: row.dish.predicted, label: 'Base forecast', tone: 'is-base' },
-    { key: 'day', value: row.expected, label: changeText(weekday, factor), tone: 'is-day' },
-  ];
+function WhyBars({ bars }) {
   const top = Math.max(...bars.map((bar) => bar.value), 1);
   return <ul className="fc-why">
     {bars.map((bar) => <li key={bar.key}>
@@ -142,8 +159,9 @@ function WhyBars({ row, weekday, factor }) {
   </ul>;
 }
 
-function DishCard({ row, maxExpected, weekday, factor, busiest, setPrepare, resetPrepare }) {
-  const { dish, expected, prepare, suggested, below } = row;
+function DishCard({ row, maxExpected, weekday, weather, effects, busiest, setPrepare, resetPrepare }) {
+  const { dish, expected, prepare, suggested, below, inData } = row;
+  const why = buildUp(effects, expected, weekday, weather);
   const colour = below ? '#c43a2c' : '#f2b632';
   const lines = ingredientLines(dish, prepare);
   const spare = prepare - expected;
@@ -167,7 +185,9 @@ function DishCard({ row, maxExpected, weekday, factor, busiest, setPrepare, rese
     {prepare !== suggested && <button type="button" className="fc-link fc-suggest" onClick={() => resetPrepare(dish.id)}>Use suggested {suggested}</button>}
 
     <h3 className="fc-card-h">Why {expected} orders</h3>
-    <WhyBars row={row} weekday={weekday} factor={factor} />
+    <WhyBars bars={why.bars} />
+    <p className="fc-why-notes">{why.notes.join('. ')}.</p>
+    {!inData && <p className="fc-card-note">Biryani is not in the sales data. This is estimated from the fried rice forecast.</p>}
 
     <h3 className="fc-card-h">Ingredients for {prepare} {portionWord(prepare)}</h3>
     {prepare === 0 ? <p className="fc-card-none">Nothing to prepare, so no ingredients are needed.</p> : <ul className="fc-ing">
@@ -177,48 +197,141 @@ function DishCard({ row, maxExpected, weekday, factor, busiest, setPrepare, rese
 }
 
 /* --------------------------------------------------------------- tab: plan */
-function PlanTab({ active, isWide, rows, weekday, factor, selectedId, onChoose, cardOpen, onCloseCard, setPrepare, resetPrepare, suggestion, dayNote }) {
+// Shown in place of the numbers while the dish forecast loads or when it fails. Never old sample numbers.
+function DishStatus({ forecast }) {
+  if (forecast.state === 'error') {
+    return <div className="fc-dishwait is-error" role="alert">
+      <Info size={20} aria-hidden="true" />
+      <div><strong>The dish forecast is not available</strong>{forecast.message ? <p>{forecast.message}</p> : null}</div>
+      <button type="button" className="fc-btn is-outline" onClick={forecast.retry}>Try again</button>
+    </div>;
+  }
+  return <div className="fc-dishwait" role="status"><Loader2 size={20} className="fc-spin" aria-hidden="true" /> Working out the dish forecast{'\u2026'}</div>;
+}
+
+function GroupCells({ groups }) {
+  const ordered = [...groups].sort((a, b) => groupRank(a.name) - groupRank(b.name));
+  return <>
+    <ul className="fc-groups">
+      {ordered.map((group) => <li key={group.name}>
+        <span className="fc-group-name">{groupLabel(group.name)}</span>
+        <b className="fc-group-num">{count(group.predicted)}</b>
+        <span className="fc-group-range">likely {count(group.low)} to {count(group.high)}</span>
+      </li>)}
+    </ul>
+    {ordered.some((group) => !group.split) && <p className="fc-group-note">Rice and curry and drinks are not split into dishes on this page.</p>}
+  </>;
+}
+
+const finiteNumber = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
+const periodText = (iso) => noon(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+// The methods of dish_metrics.json with their average error (WAPE) on each test period.
+function DishMethods({ metrics }) {
+  const windows = Object.keys(metrics?.windows || {});
+  const methods = windows.length ? Object.keys(metrics.windows[windows[0]].methods || {}).filter((name) => windows.every((key) => finiteNumber(metrics.windows[key]?.methods?.[name]?.wape_percent))) : [];
+  if (!methods.length) return null;
+  const error = (key, name) => Number(metrics.windows[key].methods[name].wape_percent);
+  const lowest = Object.fromEntries(windows.map((key) => [key, Math.min(...methods.map((name) => error(key, name)))]));
+  const pair = ['Poisson Regression', 'Customers x average per customer'];
+  const simple = ['Average of the same weekday', '7-day average'];
+  // Only said when the numbers show it: the two are within 0.3 points of each other and both are below every simple average.
+  const aboutEqual = [...pair, ...simple].every((name) => methods.includes(name)) && windows.every((key) => {
+    const [first, second] = pair.map((name) => error(key, name));
+    return Math.abs(first - second) <= 0.3 && Math.max(first, second) < Math.min(...simple.map((name) => error(key, name)));
+  });
+  return <>
+    <h3 className="fc-how-h">Methods we tested</h3>
+    <div className="fc-cmp-wrap">
+      <table className="fc-cmp">
+        <caption>Average error, in percent of the portions sold. Lower is better.</caption>
+        <thead>
+          <tr>
+            <th scope="col">Method</th>
+            {windows.map((key) => <th scope="col" key={key}>{metrics.windows[key].from && metrics.windows[key].to ? <>{periodText(metrics.windows[key].from)}<small>to {periodText(metrics.windows[key].to)}</small></> : `Period ${key}`}</th>)}
+          </tr>
+        </thead>
+        <tbody>
+          {methods.map((name) => <tr key={name}>
+            <th scope="row">{name}</th>
+            {windows.map((key) => <td key={key} className={error(key, name) === lowest[key] ? 'is-best' : ''}>{error(key, name).toFixed(1)}%{error(key, name) === lowest[key] && <span className="fc-sr"> (lowest)</span>}</td>)}
+          </tr>)}
+        </tbody>
+      </table>
+    </div>
+    {aboutEqual && <p className="fc-how-p">Two methods are about equal: the Poisson model and the customer model times the average per customer. Both use machine learning and beat the simple averages.</p>}
+  </>;
+}
+
+function DishHow({ data, suggestion }) {
+  const metrics = data?.metrics;
+  const coverage = metrics?.range?.test_coverage_percent?.all;
+  const target = metrics?.range?.target_percent;
+  const inside = finiteNumber(coverage) && finiteNumber(target) && Number(coverage) >= Number(target) ? Math.floor(Number(target) / 10) : null;
+  const customerError = suggestion.status === 'ready' && suggestion.errorPercent !== null && suggestion.errorPercent !== undefined && Number.isFinite(Number(suggestion.errorPercent));
+  return <details className="fc-how">
+    <summary>How this is worked out</summary>
+    <ol className="fc-how-steps">
+      <li>
+        <b>Step 1, the model.</b> A Poisson Regression predicts the portions of five menu groups from the restaurant, the weekday, the weather, holiday or festival and the time of year. It does not use the customer number. It was trained on estimated daily sales.{finiteNumber(metrics?.testing_rows) ? ` It was tested on ${count(metrics.testing_rows)} test rows.` : ''}{inside !== null ? ` In tests, at least ${inside} of 10 results were inside the likely range.` : ''}
+      </li>
+      <li>
+        <b>Step 2, the split.</b> {data?.shares_note || 'The groups are split into dishes with fixed shares.'} Rice and curry and drinks are not split into dishes on this page.
+      </li>
+      <li>
+        <b>Step 3, the buffer.</b> Suggested portions add a safety buffer of {data?.suggested_buffer_percent}% to the expected portions of each dish and round up.
+      </li>
+    </ol>
+    <DishMethods metrics={metrics} />
+    <ul className="fc-how-warn">
+      <li>Promotions are not included.</li>
+      <li>{customerError ? `The customer model was wrong by about ${Math.round(Number(suggestion.errorPercent))}% on average on test days.` : 'The customer model\u2019s average error is not available right now.'}{suggestion.warning ? ` ${suggestion.warning}` : ''}</li>
+      {metrics?.warning && <li>{metrics.warning}</li>}
+    </ul>
+  </details>;
+}
+
+function PlanTab({ active, isWide, forecast, selectedId, onChoose, cardOpen, onCloseCard, setPrepare, resetPrepare, suggestion, dayNote }) {
   const [category, setCategory] = useState('All');
   const [showAll, setShowAll] = useState(false);
+  const { state, rows, day, data, weekday, weather } = forecast;
+  const ready = state === 'ready' && rows.length > 0;
   const maxExpected = Math.max(1, ...rows.map((row) => row.expected));
-  const selected = rows.find((row) => row.dish.id === selectedId) || rows[0];
+  const selected = ready ? rows.find((row) => row.dish.id === selectedId) || rows[0] : null;
   const filtered = category === 'All' ? rows : rows.filter((row) => row.dish.category === category);
-  const chosenIndex = filtered.findIndex((row) => row.dish.id === selected.dish.id);
+  const chosenIndex = selected ? filtered.findIndex((row) => row.dish.id === selected.dish.id) : -1;
   const expanded = showAll || category !== 'All' || chosenIndex >= FIRST_DISHES;
   const shown = expanded ? filtered : filtered.slice(0, FIRST_DISHES);
-  const card = <DishCard key={selected.dish.id} row={selected} maxExpected={maxExpected} weekday={weekday} factor={factor} busiest={selected.dish.id === rows[0].dish.id} setPrepare={setPrepare} resetPrepare={resetPrepare} />;
+  const card = ready ? <DishCard key={selected.dish.id} row={selected} maxExpected={maxExpected} weekday={weekday} weather={weather} effects={day.effects} busiest={selected.dish.id === rows[0].dish.id} setPrepare={setPrepare} resetPrepare={resetPrepare} /> : null;
 
   return <>
     <div className="fc-content is-plan" role="tabpanel" id="fc-panel-plan" aria-labelledby="fc-tab-plan" hidden={!active}>
-      <div className="fc-toolbar">
-        <div className="fc-pills" role="group" aria-label="Filter by category">
-          <button type="button" className={`fc-filter${category === 'All' ? ' is-active' : ''}`} aria-pressed={category === 'All'} onClick={() => setCategory('All')}>All<b>{rows.length}</b></button>
-          {menuCategories.map((name) => <button type="button" key={name} className={`fc-filter${category === name ? ' is-active' : ''}`} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
+      <section className="fc-groups-wrap" aria-labelledby="fc-groups-title">
+        <h2 className="fc-h2" id="fc-groups-title">Predicted sales by menu group</h2>
+        <p className="fc-lead">A machine learning model (Poisson Regression) predicts these for the restaurant, day, weather and holiday.</p>
+        {ready ? <GroupCells groups={day.groups} /> : <DishStatus forecast={forecast} />}
+      </section>
+      {ready && <>
+        <div className="fc-toolbar">
+          <div className="fc-pills" role="group" aria-label="Filter by category">
+            <button type="button" className={`fc-filter${category === 'All' ? ' is-active' : ''}`} aria-pressed={category === 'All'} onClick={() => setCategory('All')}>All<b>{rows.length}</b></button>
+            {menuCategories.map((name) => <button type="button" key={name} className={`fc-filter${category === name ? ' is-active' : ''}`} aria-pressed={category === name} onClick={() => setCategory(name)}>{name}</button>)}
+          </div>
+          <p className="fc-ring-hint">Fuller ring means more orders</p>
         </div>
-        <p className="fc-ring-hint">Fuller ring means more orders</p>
-      </div>
-      <ul className="fc-dish-grid">
-        {shown.map((row) => <DishTile key={row.dish.id} row={row} selected={row.dish.id === selected.dish.id} maxExpected={maxExpected} onChoose={onChoose} />)}
-      </ul>
-      {!expanded && filtered.length > FIRST_DISHES && <div className="fc-more"><button type="button" className="fc-btn is-outline" onClick={() => setShowAll(true)}>Show all {filtered.length} dishes</button></div>}
+        <ul className="fc-dish-grid">
+          {shown.map((row) => <DishTile key={row.dish.id} row={row} selected={row.dish.id === selected.dish.id} maxExpected={maxExpected} onChoose={onChoose} />)}
+        </ul>
+        {!expanded && filtered.length > FIRST_DISHES && <div className="fc-more"><button type="button" className="fc-btn is-outline" onClick={() => setShowAll(true)}>Show all {filtered.length} dishes</button></div>}
+      </>}
       {!isWide && <p className="fc-card-foot is-inline">{dayNote}</p>}
 
-      <details className="fc-how">
-        <summary>How this is worked out</summary>
-        <ul>
-          <li>Usual sales are sample data for each dish, not real sales records.</li>
-          <li>The weekday changes dish orders: Saturday and Sunday up 12%, Friday up 6%, Monday down 6%, other days as usual.</li>
-          <li>Suggested portions add a safety buffer of {[...new Set(initialDishes.map((dish) => dish.safetyPercent))].join('% or ')}% to the expected orders and round up.</li>
-          <li>The restaurant, date, weather and holiday change the customer number and the daily ingredient use. They do not change the dish orders, which follow the date only.</li>
-          <li>Promotions are not included.</li>
-          <li>{suggestion.status === 'ready' && suggestion.errorPercent !== null && suggestion.errorPercent !== undefined && Number.isFinite(Number(suggestion.errorPercent)) ? `The customer model was wrong by about ${Math.round(Number(suggestion.errorPercent))}% on average on test days.` : 'The customer model\u2019s average error is not available right now.'}{suggestion.warning ? ` ${suggestion.warning}` : ''}</li>
-        </ul>
-      </details>
+      {ready && <DishHow data={data} suggestion={suggestion} />}
 
-      {!isWide && cardOpen && <Dialog ariaLabel={`${selected.dish.name}, prepare`} onClose={onCloseCard}>{card}</Dialog>}
+      {ready && !isWide && cardOpen && <Dialog ariaLabel={`${selected.dish.name}, prepare`} onClose={onCloseCard}>{card}</Dialog>}
     </div>
     {isWide && <aside className="fc-card-col" hidden={!active} aria-label="Selected dish">
-      <div className="fc-card">{card}</div>
+      <div className={`fc-card${ready ? '' : ' is-wait'}`}>{ready ? card : <p className="fc-card-none">The dish details appear when the dish forecast is ready.</p>}</div>
       <p className="fc-card-foot">{dayNote}</p>
     </aside>}
   </>;
@@ -363,7 +476,8 @@ function ChangeBar({ item, setPrepare, resetPrepare }) {
   </section>;
 }
 
-function IngredientsTab({ active, isWide, rows, setPrepare, resetPrepare }) {
+function IngredientsTab({ active, isWide, forecast, setPrepare, resetPrepare }) {
+  const { rows } = forecast;
   const [chosen, setChosen] = useState(null);
   const [extra, setExtra] = useState(null); // a kitchen basic added to the picture
   const twoColumns = useMediaQuery('(min-width: 601px)');
@@ -381,10 +495,10 @@ function IngredientsTab({ active, isWide, rows, setPrepare, resetPrepare }) {
 
   const notes = <div className="fc-ing-notes">
     <p>Shared ingredients are added up once.</p>
-    <p>Dish numbers and recipe amounts are sample data. Check them against your own recipes.</p>
+    <p>Menu group sales are predicted by a model trained on estimated daily sales. The split into dishes and the recipe amounts are sample assumptions. Check them against your own recipes.</p>
   </div>;
 
-  if (!selected) return <div className="fc-content is-wide" role="tabpanel" id="fc-panel-ingredients" aria-labelledby="fc-tab-ingredients" hidden={!active}>{notes}</div>;
+  if (!selected) return <div className="fc-content is-wide" role="tabpanel" id="fc-panel-ingredients" aria-labelledby="fc-tab-ingredients" hidden={!active}>{forecast.state !== 'ready' && <DishStatus forecast={forecast} />}{notes}</div>;
 
   let body;
   if (isWide) {
@@ -463,6 +577,8 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
   const [isHoliday, setIsHoliday] = useState(false);
   const [suggestion, setSuggestion] = useState({ status: 'idle' });
   const [attempt, setAttempt] = useState(0);
+  const [dishes, setDishes] = useState({ status: 'idle' }); // the dish forecast of the seven days of the strip
+  const [dishAttempt, setDishAttempt] = useState(0);
   const [stripStart, setStripStart] = useState(selectedDate);
   const tabRefs = useRef({});
   const mounted = useRef(true);
@@ -502,32 +618,67 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
 
   const retry = () => { if (!options) loadOptions(); else setAttempt((value) => value + 1); };
 
-  /* dish numbers: they follow the date, typed numbers stay */
-  const factor = validDate ? weekdayFactor(selectedDate) : 1;
   const weekday = validDate ? weekdayName(selectedDate) : '';
-  const ranked = useMemo(() => initialDishes
-    .map((dish, order) => ({ dish, order, expected: expectedOf(dish, factor), suggested: suggestedOf(dish, factor) }))
-    .sort((a, b) => b.expected - a.expected || a.order - b.order), [factor]);
-  const rows = useMemo(() => ranked.map((row) => {
-    const typed = prepQuantities[row.dish.id];
-    const prepare = Number.isFinite(typed) ? typed : row.suggested;
-    return { ...row, prepare, below: prepare < row.expected };
-  }), [ranked, prepQuantities]);
-  const totalPrepare = rows.reduce((sum, row) => sum + row.prepare, 0);
-  const totalExpected = rows.reduce((sum, row) => sum + row.expected, 0);
-  const difference = totalPrepare - totalExpected;
 
-  const setPrepare = (id, value) => setPrepQuantities((previous) => ({ ...previous, [id]: value }));
-  const resetPrepare = (id) => setPrepQuantities((previous) => { const next = { ...previous }; delete next[id]; return next; });
+  // Typed portions belong to one restaurant and one date. Changing the weather or the holiday keeps them.
+  const prepKey = (id) => `${restaurant}|${selectedDate}|${id}`;
+  const setPrepare = (id, value) => setPrepQuantities((previous) => ({ ...previous, [prepKey(id)]: value }));
+  const resetPrepare = (id) => setPrepQuantities((previous) => { const next = { ...previous }; delete next[prepKey(id)]; return next; });
   const chooseDish = (id) => { setChosenId(id); if (!isWide) setCardOpen(true); };
 
   /* the seven days */
   const inStrip = validDate && selectedDate >= stripStart && selectedDate <= addDays(stripStart, STRIP_DAYS - 1);
   useEffect(() => { if (validDate && !inStrip) setStripStart(selectedDate); }, [validDate, inStrip, selectedDate]);
   const firstDay = inStrip || !validDate ? stripStart : selectedDate;
-  const days = useMemo(() => Array.from({ length: STRIP_DAYS }, (_, index) => { const date = addDays(firstDay, index); return { date, total: expectedTotal(date) }; }), [firstDay]);
+  const weekDates = useMemo(() => Array.from({ length: STRIP_DAYS }, (_, index) => addDays(firstDay, index)), [firstDay]);
 
-  const weekDates = useMemo(() => days.map((day) => day.date), [days]);
+  /* the dish forecast: one request gives the seven days of the strip. It is asked again when the restaurant, the weather,
+     the holiday or the first day of the strip changes, and when the selected day changes while the holiday is on. */
+  const holidayDate = isHoliday && validDate ? selectedDate : null;
+  const requestKey = `${restaurant}|${firstDay}|${weather}|${holidayDate}`;
+  useEffect(() => {
+    if (!options || !restaurant || !validDate) return undefined;
+    let stale = false;
+    setDishes({ status: 'loading', key: requestKey });
+    const timer = setTimeout(() => {
+      fetchDishForecast({ restaurant_name: restaurant, start_date: firstDay, weather, holiday_date: holidayDate, days: STRIP_DAYS })
+        .then((data) => { if (!stale && mounted.current) setDishes({ status: 'ready', key: requestKey, data }); })
+        .catch((reason) => { if (!stale && mounted.current) setDishes({ status: 'error', key: requestKey, message: reason.message }); });
+    }, ASK_DELAY);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [options, restaurant, firstDay, weather, holidayDate, validDate, requestKey, dishAttempt]);
+
+  // Only an answer to the current choices counts; an older one is never shown.
+  let dishState = 'loading';
+  if (optionsError) dishState = 'error';
+  else if (options && dishes.key === requestKey && dishes.status !== 'idle') dishState = dishes.status;
+  const dishData = dishState === 'ready' ? dishes.data : null;
+  const dayData = dishData?.days.find((entry) => entry.date === selectedDate) || null;
+  if (dishState === 'ready' && !dayData) dishState = 'loading';
+
+  const rows = useMemo(() => {
+    if (!dayData) return [];
+    const byId = Object.fromEntries(dayData.dishes.map((entry) => [entry.id, entry]));
+    return initialDishes
+      .filter((dish) => byId[dish.id])
+      .map((dish, order) => ({ dish, order, expected: byId[dish.id].expected, suggested: byId[dish.id].suggested, inData: byId[dish.id].in_data }))
+      .sort((a, b) => b.expected - a.expected || a.order - b.order)
+      .map((row) => {
+        const typed = prepQuantities[`${restaurant}|${selectedDate}|${row.dish.id}`];
+        const prepare = Number.isFinite(typed) ? typed : row.suggested;
+        return { ...row, prepare, below: prepare < row.expected };
+      });
+  }, [dayData, prepQuantities, restaurant, selectedDate]);
+  const ready = dishState === 'ready' && rows.length > 0;
+  const totalPrepare = rows.reduce((sum, row) => sum + row.prepare, 0);
+  const totalExpected = rows.reduce((sum, row) => sum + row.expected, 0);
+  const difference = totalPrepare - totalExpected;
+  const days = weekDates.map((date) => {
+    const entry = dishData?.days.find((item) => item.date === date);
+    return { date, total: entry ? sumExpected(entry) : null };
+  });
+  const retryDish = () => { if (!options) loadOptions(); else setDishAttempt((value) => value + 1); };
+  const forecast = { state: ready ? 'ready' : dishState === 'ready' ? 'loading' : dishState, rows, day: dayData, data: dishData, weekday, weather, retry: retryDish, message: optionsError || (dishes.key === requestKey && dishes.status === 'error' ? dishes.message : '') };
 
   const changeDate = (value) => { if (ISO_DATE.test(value) && value >= todayISO()) setSelectedDate(value); };
 
@@ -561,7 +712,8 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
   else if (customerState === 'ready') customerLine = <strong className="fc-customers-main">{count(suggestion.value)} {suggestion.value === 1 ? 'customer' : 'customers'} expected</strong>;
   else customerLine = <span className="fc-customers-fail" role="status"><strong className="fc-customers-main is-off">Customer number not available</strong><button type="button" className="fc-btn is-yellow is-small" onClick={retry}>Try again</button></span>;
 
-  const dayNote = 'Dish numbers are sample forecasts: usual sales adjusted for the weekday.';
+  const dayNote = 'Predicted from estimated sales, not recorded sales.';
+  const noDay = dishState === 'error' ? '\u2014' : '\u2026';
   const spareText = difference >= 0 ? `${count(difference)} ${portionWord(difference)} spare.` : `${count(-difference)} ${portionWord(-difference)} short.`;
 
   return <div className={`fc-page${isWide && tab === 'plan' ? ' has-card' : ''}`}>
@@ -582,10 +734,12 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
 
     <section className="fc-hero-wrap" aria-label="Demand summary">
       <div className="fc-hero-main">
-        <p className="fc-big" aria-hidden="true">{count(totalPrepare)}</p>
+        <p className="fc-big" aria-hidden="true">{ready ? count(totalPrepare) : noDay}</p>
         <div className="fc-hero-text">
-          <h1><span className="fc-sr">{count(totalPrepare)} </span>{totalPrepare === 1 ? 'portion' : 'portions'} to prepare for {weekday || 'the chosen day'}</h1>
-          <p>{count(totalExpected)} orders expected. {spareText}</p>
+          {ready
+            ? <h1><span className="fc-sr">{count(totalPrepare)} </span>{totalPrepare === 1 ? 'portion' : 'portions'} to prepare for {weekday || 'the chosen day'}</h1>
+            : <h1>{dishState === 'error' ? 'The dish forecast is not available' : `Working out the portions for ${weekday || 'the chosen day'}`}</h1>}
+          <p>{ready ? `${count(totalExpected)} orders expected. ${spareText}` : dishState === 'error' ? 'Use Try again on the Dish plan tab.' : 'Please wait a moment.'}</p>
         </div>
       </div>
 
@@ -624,15 +778,15 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
 
       <div className="fc-customers" aria-live="polite">
         {customerLine}
-        <span className="fc-customers-note">This also changes daily ingredient use. Dish orders follow the date only.</span>
+        <span className="fc-customers-note">From the customer model. Weather and holidays change the dishes too.</span>
       </div>
 
       <ul className="fc-days" aria-label="Choose a day">
         {days.map((day) => <li key={day.date}>
-          <button type="button" className={`fc-day${day.date === selectedDate ? ' is-on' : ''}`} aria-pressed={day.date === selectedDate} onClick={() => setSelectedDate(day.date)} aria-label={`${longDate(day.date)}, ${count(day.total)} orders expected`}>
+          <button type="button" className={`fc-day${day.date === selectedDate ? ' is-on' : ''}`} aria-pressed={day.date === selectedDate} onClick={() => setSelectedDate(day.date)} aria-label={day.total === null ? `${longDate(day.date)}, orders not ready` : `${longDate(day.date)}, ${count(day.total)} orders expected`}>
             <span className="fc-day-name">{shortWeekday(day.date)}</span>
             <span className="fc-day-date">{shortDate(day.date)}</span>
-            <b className="fc-day-total">{count(day.total)}</b>
+            <b className="fc-day-total">{day.total === null ? noDay : count(day.total)}</b>
           </button>
         </li>)}
       </ul>
@@ -642,8 +796,8 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
       {TABS.map((entry) => <button type="button" key={entry.id} id={`fc-tab-${entry.id}`} ref={(node) => { tabRefs.current[entry.id] = node; }} role="tab" aria-selected={tab === entry.id} aria-controls={`fc-panel-${entry.id}`} tabIndex={tab === entry.id ? 0 : -1} className={`fc-tab${tab === entry.id ? ' is-active' : ''}`} onClick={() => goTo(entry.id)}>{entry.label}</button>)}
     </div>
 
-    {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} rows={rows} weekday={weekday} factor={factor} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
-    {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} rows={rows} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
+    {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} forecast={forecast} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
+    {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} forecast={forecast} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
     <div className="fc-content is-wide" role="tabpanel" id="fc-panel-daily" aria-labelledby="fc-tab-daily" hidden={tab !== 'daily'}>
       <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} customerErrorPercent={suggestion.errorPercent} />
     </div>

@@ -104,6 +104,9 @@ The backend exposes several API routes for forecasting and planning:
 - `POST /api/forecast/consumption`  
   Calculates ingredient use for a selected restaurant, date and number of customers. Each ingredient comes back with `predicted_qty` and the likely use before any safety buffer (`low_qty`, `high_qty`).
 
+- `GET /api/forecast/dishes?restaurant_name=...&start_date=...&weather=...&holiday_date=...&days=7`
+  Admin only. Returns, for 1 to 14 days, the portions of the five menu groups (`predicted`, likely `low` and `high`), the portions of the 18 dishes (`expected` and `suggested`), and the effects (weekday, weather, holiday, season) as factors against an average day. The weather counts for every day; the holiday counts only on `holiday_date`. Also returns `metrics` (`dish_metrics.json`, or `null` if missing). An unknown restaurant or weather gives 422; a missing or broken model file gives 503.
+
 - `POST /api/forecast/stock-plan`  
   Calculates the ingredient stock required and shows how much should be purchased to meet expected demand.
 
@@ -129,6 +132,23 @@ Files:
 - `backend/model/consumption/model_comparison.json`: the per-customer method against Gradient Boosting, Random Forest and the 7-day average on the same three periods, using the real customer number of each day. On this dataset the per-customer method had the lowest error, so the app uses it.
 
 Daily figures in the dataset are estimates, not recorded sales. The test results show how the methods compare on this dataset; they do not prove real-world accuracy. If the table is rebuilt from real records, run the script again and the results change with it.
+
+### Dish forecast: a model for menu groups, a fixed split for dishes
+The Dish plan tab uses a Poisson Regression (`backend/app/ml/dish_model.py`) that predicts the portions of five menu groups (rice and curry, fried rice, kottu and roti, short eats, drinks) for a restaurant, weekday, weather, holiday and time of year. It does not use the customer number.
+
+```
+group portions = base[restaurant][group] x exp(weekday + weather + holiday
+                 + season_sin x sin(a) + season_cos x cos(a) - season_mean),  a = 2 pi x day of year / 365.25
+```
+
+- Only the group forecast is machine learning. A fixed table (`dish_shares.json`) then splits the groups into the 18 dishes of the page. The shares, the biryani numbers (biryani is not in the sales data; it is a share of the fried rice forecast) and the recipes are sample assumptions. They are not predicted by the model. Rice and curry and drinks are not split into dishes.
+- Dish portions are whole numbers that add up to their group (rounded total, every dish rounded down, the missing portions go to the largest remainders). Suggested portions are the larger of the expected portions and the exact portions plus a safety buffer of 8% (one constant, `SUGGESTED_BUFFER_PERCENT`), rounded up.
+- The likely range of a group grows with its size (`range` in `dish_model.json`).
+- `backend/train_dish_model.py` trains the model and writes `dish_model.json` and `dish_metrics.json` from the dataset zip (run it from the `backend` folder: `python train_dish_model.py path/to/datasets.zip`, needs `requirements-train.txt`). `dish_shares.json` holds the split.
+- `backend/model/dishes/dish_metrics.json` has the test results on three time periods for the Poisson Regression, the customer model times the average per customer, Gradient Boosting, Random Forest and two simple averages, with the average error as a percentage of the portions sold, and how often the results were inside the likely range.
+- The Demand forecast page asks `GET /api/forecast/dishes` once for the seven days of the day strip. Typed portions belong to one restaurant and one date. If the request fails, the page says so and offers "Try again"; it never shows sample numbers instead.
+
+Daily sales in the dataset are estimates, not recorded sales. The results show how the methods compare on this dataset; they do not prove real-world accuracy.
 
 The `menu_planner.py` logic then converts predicted ingredient demand into dish-level stock planning by calculating:
 

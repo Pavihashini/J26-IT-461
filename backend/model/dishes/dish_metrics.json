@@ -1,0 +1,154 @@
+{
+  "model": "Poisson Regression",
+  "target": "portions sold per menu group and day",
+  "rows": 27375,
+  "testing_rows": 4875,
+  "first_date": "2025-10-20",
+  "last_date": "2026-10-19",
+  "windows": {
+    "A": {
+      "from": "2026-08-16",
+      "to": "2026-10-19",
+      "methods": {
+        "Poisson Regression": {
+          "mae": 4.51,
+          "wape_percent": 10.1,
+          "r2": 0.971
+        },
+        "Customers x average per customer": {
+          "mae": 4.5,
+          "wape_percent": 10.1,
+          "r2": 0.971
+        },
+        "Gradient Boosting": {
+          "mae": 4.86,
+          "wape_percent": 10.9,
+          "r2": 0.966
+        },
+        "Random Forest": {
+          "mae": 4.97,
+          "wape_percent": 11.2,
+          "r2": 0.965
+        },
+        "Average of the same weekday": {
+          "mae": 5.34,
+          "wape_percent": 12.0,
+          "r2": 0.959
+        },
+        "7-day average": {
+          "mae": 6.28,
+          "wape_percent": 14.1,
+          "r2": 0.944
+        }
+      }
+    },
+    "B": {
+      "from": "2026-06-12",
+      "to": "2026-08-15",
+      "methods": {
+        "Poisson Regression": {
+          "mae": 4.37,
+          "wape_percent": 10.2,
+          "r2": 0.969
+        },
+        "Customers x average per customer": {
+          "mae": 4.36,
+          "wape_percent": 10.1,
+          "r2": 0.969
+        },
+        "Gradient Boosting": {
+          "mae": 4.71,
+          "wape_percent": 11.0,
+          "r2": 0.965
+        },
+        "Random Forest": {
+          "mae": 4.97,
+          "wape_percent": 11.6,
+          "r2": 0.959
+        },
+        "Average of the same weekday": {
+          "mae": 6.59,
+          "wape_percent": 15.3,
+          "r2": 0.935
+        },
+        "7-day average": {
+          "mae": 5.98,
+          "wape_percent": 13.9,
+          "r2": 0.943
+        }
+      }
+    },
+    "C": {
+      "from": "2026-04-08",
+      "to": "2026-06-11",
+      "methods": {
+        "Poisson Regression": {
+          "mae": 4.59,
+          "wape_percent": 10.1,
+          "r2": 0.971
+        },
+        "Customers x average per customer": {
+          "mae": 4.61,
+          "wape_percent": 10.1,
+          "r2": 0.971
+        },
+        "Gradient Boosting": {
+          "mae": 5.42,
+          "wape_percent": 11.9,
+          "r2": 0.962
+        },
+        "Random Forest": {
+          "mae": 5.61,
+          "wape_percent": 12.3,
+          "r2": 0.96
+        },
+        "Average of the same weekday": {
+          "mae": 6.02,
+          "wape_percent": 13.2,
+          "r2": 0.954
+        },
+        "7-day average": {
+          "mae": 6.33,
+          "wape_percent": 13.9,
+          "r2": 0.946
+        }
+      }
+    }
+  },
+  "range": {
+    "target_percent": 80,
+    "test_coverage_percent": {
+      "all": 88.2,
+      "under_20_portions": 93.1,
+      "20_portions_or_more": 85.1
+    }
+  },
+  "groups_test_a": {
+    "Beverage servings": {
+      "mae": 8.44,
+      "wape_percent": 9.3,
+      "r2": 0.945
+    },
+    "Fried rice portions": {
+      "mae": 3.06,
+      "wape_percent": 11.1,
+      "r2": 0.923
+    },
+    "Kottu/roti portions": {
+      "mae": 2.05,
+      "wape_percent": 11.5,
+      "r2": 0.924
+    },
+    "Rice and curry portions": {
+      "mae": 7.27,
+      "wape_percent": 10.0,
+      "r2": 0.936
+    },
+    "Short eats portions": {
+      "mae": 1.72,
+      "wape_percent": 12.6,
+      "r2": 0.91
+    }
+  },
+  "warning": "Daily figures are estimates, not recorded sales. These results do not prove real-world accuracy."
+}

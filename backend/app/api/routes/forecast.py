@@ -1,15 +1,16 @@
-from datetime import date
+from datetime import date, timedelta
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 
 from app.api.deps import require_admin
 
 from app.ml import consumption_model as model
-from app.ml import customer_model
+from app.ml import customer_model, dish_model
 from app.schemas.forecast import (
     ConsumptionForecastRequest,
     ConsumptionForecastResponse,
     CustomerSuggestion,
+    DishForecastResponse,
     ForecastOptions,
     IngredientForecast,
     IngredientOption,
@@ -118,6 +119,41 @@ def stock_plan(request: StockPlanRequest) -> StockPlanResponse:
         forecast_date=request.forecast_date,
         purchases=[item for item in purchases if item.to_purchase > 0],
         dishes=menu_planner.dish_availability(request.stock, {name: model.unit_for(name) for name in names}),
+    )
+
+
+@router.get("/dishes", response_model=DishForecastResponse)
+def forecast_dishes(
+    restaurant_name: str,
+    start_date: date,
+    weather: str = "Sunny",
+    holiday_date: date | None = None,
+    days: int = Query(default=7, ge=1, le=14),
+) -> DishForecastResponse:
+    """Portions of the five menu groups (Poisson Regression) and of the 18 dishes (a fixed split), for several days.
+
+    The weather counts for every day. The holiday counts only on holiday_date. Only the group forecast is
+    machine learning; the split into dishes and the biryani numbers are sample assumptions.
+    """
+    try:
+        dish_model.load()
+    except FileNotFoundError as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    except Exception as error:  # unreadable or broken file
+        raise HTTPException(status_code=503, detail="The dish forecast model could not be loaded.") from error
+    if restaurant_name not in dish_model.restaurants():
+        raise HTTPException(status_code=422, detail="Unknown restaurant.")
+    if weather not in dish_model.weather_options():
+        raise HTTPException(status_code=422, detail="Unknown weather value.")
+    dates = [start_date + timedelta(days=offset) for offset in range(days)]
+    return DishForecastResponse(
+        restaurant_name=restaurant_name,
+        weather=weather,
+        holiday_date=holiday_date,
+        suggested_buffer_percent=dish_model.SUGGESTED_BUFFER_PERCENT,
+        shares_note=dish_model.note(),
+        days=[dish_model.day_forecast(restaurant_name, day, weather, day == holiday_date) for day in dates],
+        metrics=dish_model.metrics(),
     )
 
 
