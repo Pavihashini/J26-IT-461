@@ -99,13 +99,10 @@ The backend implements the intelligence behind the Component 01 workflow.
 The backend exposes several API routes for forecasting and planning:
 
 - `GET /api/forecast/options`  
-  Returns available restaurants, weather options, ingredients, and forecasting metadata.
+  Returns available restaurants, weather options, ingredients (from the usage table), and the saved test results: `metrics` (`usage_rate_metrics.json`) with the method comparison (`model_comparison.json`) as `metrics.comparison`. A missing file gives `null` and the page still works.
 
 - `POST /api/forecast/consumption`  
-  Predicts ingredient consumption for a selected restaurant and date.
-
-- `GET /api/forecast/typical-use?restaurant_name=...`  
-  Returns the typical daily use (ingredient, unit, `typical_daily_qty`) of the 32 ingredients at one restaurant. Admin only.
+  Calculates ingredient use for a selected restaurant, date and number of customers. Each ingredient comes back with `predicted_qty` and the likely use before any safety buffer (`low_qty`, `high_qty`).
 
 - `POST /api/forecast/stock-plan`  
   Calculates the ingredient stock required and shows how much should be purchased to meet expected demand.
@@ -113,16 +110,25 @@ The backend exposes several API routes for forecasting and planning:
 - `POST /api/forecast/weekly`  
   Generates a multi-day weekly forecast range for ingredient demand.
 
-### ML and planning logic
-The backend uses a machine learning-based consumption model to estimate ingredient demand. The forecasting flow includes:
+### Ingredient forecast: use per customer x customers
+The ingredient forecast is a calculation:
 
-- restaurant and weather context,
-- estimated customer numbers,
-- holiday and day-of-week conditions,
-- ingredient names and quantities,
-- historical consumption inputs such as previous-day and 7-day averages.
+```
+amount = average use per customer (restaurant + ingredient) x expected customers
+```
 
-When "yesterday's use" or the "7-day average" is empty, `build_features` fills it with the typical daily use of that restaurant and ingredient from `backend/model/consumption/typical_use.csv` (15 restaurants x 32 ingredients), so a large restaurant is not forecast like a small one. A number typed by the user always wins, also 0. The table is the average daily use from the model's training period (before 16 August 2026), based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. If the models are retrained on real records, rebuild this table from the same records.
+- The expected customers come from the Ridge Regression customer model (`backend/app/ml/customer_model.py`) or from the number the user types. Date, weather and holiday change the ingredient amounts only through this customer number.
+- The average use per customer is read once from `backend/model/consumption/usage_rates.csv` (15 restaurants x 32 ingredients: `restaurant_name`, `ingredient_name`, `unit`, `qty_per_customer`). `/consumption` and `/stock-plan` share one function (`forecast_amounts` in `consumption_model.py`), and the amount is never below 0. The ingredient names and units come from this table. If the table is missing or broken, the forecast endpoints answer 503.
+- The likely use (`low_qty`, `high_qty`) is the forecast times `range.low` and `range.high` from `usage_rate_metrics.json`. It is the use before any safety buffer. The safety buffer is chosen on the page.
+- The ingredient forecast does not load a trained model file. Only the customer model (Ridge Regression) is loaded, for the customer numbers.
+
+Files:
+
+- `backend/train_usage_rates.py` builds `usage_rates.csv` and `usage_rate_metrics.json` from the dataset zip. With `--compare` it also writes `model_comparison.json` (slow: it trains Random Forests). Run it from the `backend` folder: `python train_usage_rates.py path/to/datasets.zip --compare` (needs `requirements-train.txt`).
+- `backend/model/consumption/usage_rate_metrics.json`: test results on three time periods (with the real and with the predicted customers), the likely range, and what each safety buffer (0 to 20%) meant in the tests (how often an ingredient ran short and how much was left over).
+- `backend/model/consumption/model_comparison.json`: the per-customer method against Gradient Boosting, Random Forest and the 7-day average on the same three periods, using the real customer number of each day. On this dataset the per-customer method had the lowest error, so the app uses it.
+
+Daily figures in the dataset are estimates, not recorded sales. The test results show how the methods compare on this dataset; they do not prove real-world accuracy. If the table is rebuilt from real records, run the script again and the results change with it.
 
 The `menu_planner.py` logic then converts predicted ingredient demand into dish-level stock planning by calculating:
 

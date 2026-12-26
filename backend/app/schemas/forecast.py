@@ -3,13 +3,6 @@ from datetime import date
 from pydantic import BaseModel, Field
 
 
-class IngredientHistory(BaseModel):
-    """Optional recent usage for one ingredient, in the ingredient's own unit."""
-
-    previous_day_qty: float | None = Field(default=None, ge=0)
-    avg_7day_qty: float | None = Field(default=None, ge=0)
-
-
 class ConsumptionForecastRequest(BaseModel):
     restaurant_name: str
     forecast_date: date
@@ -17,15 +10,17 @@ class ConsumptionForecastRequest(BaseModel):
     weather: str = "Sunny"
     is_holiday: bool = False
     ingredients: list[str] | None = Field(
-        default=None, description="Ingredient names to forecast; all trained ingredients when omitted."
+        default=None, description="Ingredient names to forecast; all ingredients in the usage table when omitted."
     )
-    history: dict[str, IngredientHistory] = Field(default_factory=dict)
 
 
 class IngredientForecast(BaseModel):
     ingredient: str
     unit: str
     predicted_qty: float
+    # Likely use (before any safety buffer); None when the saved test results are missing.
+    low_qty: float | None = None
+    high_qty: float | None = None
 
 
 class ConsumptionForecastResponse(BaseModel):
@@ -45,7 +40,7 @@ class ForecastOptions(BaseModel):
     restaurants: list[str]
     weather: list[str]
     ingredients: list[IngredientOption]
-    metrics: dict | None = None
+    metrics: dict | None = None  # usage_rate_metrics.json plus "comparison" (model_comparison.json or null)
 
 
 class StockPlanRequest(BaseModel):
@@ -54,7 +49,7 @@ class StockPlanRequest(BaseModel):
     estimated_customers: int = Field(default=200, ge=0, le=100000)
     weather: str = "Sunny"
     is_holiday: bool = False
-    stock: dict[str, float] = Field(default_factory=dict, description="Remaining stock per ingredient, in model units.")
+    stock: dict[str, float] = Field(default_factory=dict, description="Remaining stock per ingredient, in the units of the usage table.")
 
 
 class PurchaseItem(BaseModel):
@@ -95,14 +90,3 @@ class CustomerSuggestion(BaseModel):
     model: str
     average_error_percent: float | None = None
     warning: str
-
-
-class TypicalUseItem(BaseModel):
-    ingredient: str
-    unit: str
-    typical_daily_qty: float
-
-
-class TypicalUseResponse(BaseModel):
-    restaurant_name: str
-    items: list[TypicalUseItem]

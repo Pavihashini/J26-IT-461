@@ -3,8 +3,8 @@ import { X } from 'lucide-react';
 
 const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
 
-// Used by the dish card on small screens and by "Check recent use": a dialog that closes with the X or Escape, keeps focus inside and gives it back afterwards.
-export default function Dialog({ ariaLabel, onClose, children, wide = false }) {
+// Used by the dish card on small screens: a dialog that closes with the X or Escape, keeps focus inside and gives it back afterwards.
+export default function Dialog({ ariaLabel, onClose, children }) {
   const ref = useRef(null);
   const opener = useRef(document.activeElement);
   const closeRef = useRef(onClose);
@@ -40,7 +40,7 @@ export default function Dialog({ ariaLabel, onClose, children, wide = false }) {
   }, []);
 
   return <div className="fc-backdrop">
-    <div ref={ref} className={`fc-dialog${wide ? ' is-wide' : ''}`} role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1}>
+    <div ref={ref} className="fc-dialog" role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1}>
       <div className="fc-dialog-head"><button type="button" className="fc-x" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button></div>
       {children}
     </div>

@@ -1,14 +1,13 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { History, Info, Loader2, Minus, Plus, Search } from 'lucide-react';
-import { fetchConsumptionForecast, fetchCustomerSuggestion, fetchTypicalUse } from '../services/api.js';
-import Dialog from './FcDialog.jsx';
+import { Info, Loader2, Minus, Plus } from 'lucide-react';
+import { fetchConsumptionForecast, fetchCustomerSuggestion } from '../services/api.js';
 
 const BUFFER_OPTIONS = [0, 5, 10, 15, 20];
 const WHOLE_UNITS = ['piece', 'loaf_450g'];
 const MAX_CUSTOMERS = 100000;
 const FIRST_ROWS = 12;
 const READY_ITEMS = 8;
-const NO_HISTORY = {};
+const METHOD_ORDER = ['Per-customer use', 'Gradient Boosting', 'Random Forest', '7-day average'];
 
 const noon = (iso) => new Date(`${iso}T12:00:00`);
 const dayName = (iso) => noon(iso).toLocaleDateString('en-GB', { weekday: 'short' });
@@ -45,17 +44,27 @@ function preparedQuantity(predicted, unit, bufferPercent) {
 }
 
 const validQty = (value) => value !== undefined && value !== '' && Number.isFinite(Number(value)) && Number(value) >= 0;
+const finite = (value) => value !== null && value !== undefined && value !== '' && Number.isFinite(Number(value));
 
-// Only the typed numbers go to the API; empty fields are filled by the backend with the restaurant's typical amounts.
-function historyPayload(entries) {
-  const payload = {};
-  Object.keys(entries).sort().forEach((ingredient) => {
-    const entry = {};
-    if (validQty(entries[ingredient]?.previous_day_qty)) entry.previous_day_qty = Number(entries[ingredient].previous_day_qty);
-    if (validQty(entries[ingredient]?.avg_7day_qty)) entry.avg_7day_qty = Number(entries[ingredient].avg_7day_qty);
-    if (Object.keys(entry).length) payload[ingredient] = entry;
-  });
-  return payload;
+// The likely use of one ingredient (before the buffer) as text, e.g. "20 to 31". Whole items: low rounds down, high rounds up.
+function rangeText(range, unit) {
+  if (!range) return '';
+  const low = isWhole(unit) ? Math.floor(range.low + 1e-9) : range.low;
+  const high = isWhole(unit) ? Math.ceil(range.high - 1e-9) : range.high;
+  return `${numberText(low, unit)} to ${numberText(high, unit)}`;
+}
+
+// Test results of the saved files; every part may be missing, and the page then shows less.
+function savedResults(metrics) {
+  const tested = metrics?.windows?.A?.with_predicted_customers;
+  const comparison = metrics?.comparison?.windows ? metrics.comparison : null;
+  return {
+    tested: tested && finite(tested.r2) && finite(tested.mae) ? tested : null,
+    rows: finite(metrics?.testing_rows) ? Number(metrics.testing_rows) : null,
+    comparison,
+    buffers: Array.isArray(metrics?.buffers) ? metrics.buffers : [],
+    targetPercent: finite(metrics?.range?.target_percent) ? Number(metrics.range.target_percent) : null,
+  };
 }
 
 function Note({ tone = 'info', children, role }) {
@@ -81,49 +90,17 @@ async function predictDay(date, choices, knownCustomers) {
       estimated_customers: customers,
       weather: choices.weather,
       is_holiday: isHoliday,
-      history: choices.history,
     });
-    return { status: 'ok', customers, forecasts: Object.fromEntries(data.forecasts.map((row) => [row.ingredient, row.predicted_qty])) };
+    return {
+      status: 'ok',
+      customers,
+      forecasts: Object.fromEntries(data.forecasts.map((row) => [row.ingredient, row.predicted_qty])),
+      // The likely use before the buffer; missing when the saved test results are missing.
+      ranges: Object.fromEntries(data.forecasts.filter((row) => finite(row.low_qty) && finite(row.high_qty)).map((row) => [row.ingredient, { low: Number(row.low_qty), high: Number(row.high_qty) }])),
+    };
   } catch (reason) {
     return { status: 'error', customers, message: reason.message };
   }
-}
-
-/* ------------------------------------------------- check recent use (dialog) */
-function RecentUseDialog({ ingredients, restaurant, history, typical, onChange, onClear, onClose }) {
-  const [query, setQuery] = useState('');
-  const needle = query.trim().toLowerCase();
-  const shown = ingredients.filter((item) => !needle || item.name.toLowerCase().includes(needle) || shortName(item.name).toLowerCase().includes(needle));
-  const amounts = typical?.status === 'ready' ? typical.amounts : null;
-  const placeholder = (item) => (amounts && Number.isFinite(amounts[item.name]) ? numberText(amounts[item.name], item.unit) : 'typical');
-
-  return <Dialog ariaLabel="Check recent use" onClose={onClose} wide>
-    <h2 className="fc-h2">Check recent use</h2>
-    <p className="fc-lead is-small">Empty fields use this restaurant&rsquo;s typical amounts. Type real amounts for a better forecast.</p>
-    <p className="fc-rec-sub">For {restaurant}. Typical amounts are estimates from the model&rsquo;s training data, not recorded sales.{typical?.status === 'loading' ? ' Loading typical amounts\u2026' : ''}{typical?.status === 'error' ? ' The typical amounts could not be loaded.' : ''}</p>
-    <div className="fc-rec-search">
-      <Search size={18} aria-hidden="true" />
-      <label className="fc-sr" htmlFor="fc-rec-search">Search ingredients</label>
-      <input id="fc-rec-search" type="search" placeholder="Search ingredients" value={query} onChange={(event) => setQuery(event.target.value)} autoComplete="off" />
-    </div>
-    <div className="fc-rec-scroll">
-      <table className="fc-rec">
-        <thead><tr><th scope="col">Ingredient</th><th scope="col">Yesterday</th><th scope="col">7-day average</th></tr></thead>
-        <tbody>
-          {shown.map((item) => <tr key={item.name}>
-            <th scope="row"><span>{shortName(item.name)}</span><small>{unitWord(item.unit, 2) || 'pieces'}</small></th>
-            <td><input type="number" inputMode="decimal" min="0" step="any" placeholder={placeholder(item)} aria-label={`Yesterday's use of ${shortName(item.name)}`} value={history[item.name]?.previous_day_qty ?? ''} onChange={(event) => onChange(item.name, 'previous_day_qty', event.target.value)} /></td>
-            <td><input type="number" inputMode="decimal" min="0" step="any" placeholder={placeholder(item)} aria-label={`7-day average use of ${shortName(item.name)}`} value={history[item.name]?.avg_7day_qty ?? ''} onChange={(event) => onChange(item.name, 'avg_7day_qty', event.target.value)} /></td>
-          </tr>)}
-        </tbody>
-      </table>
-      {shown.length === 0 && <p className="fc-rec-none" role="status">No ingredient matches &ldquo;{query}&rdquo;.</p>}
-    </div>
-    <div className="fc-rec-foot">
-      <button type="button" className="fc-btn is-outline" onClick={onClear}>Clear all</button>
-      <button type="button" className="fc-btn is-forest" onClick={onClose}>Done</button>
-    </div>
-  </Dialog>;
 }
 
 /* ------------------------------------------------------------- week table */
@@ -201,7 +178,7 @@ function WeekTable({ result, focusDate, ingredients, showAll, onToggleAll, onRet
 }
 
 /* ---------------------------------------------------------- get ready bar */
-function ReadyBar({ day, focusDate, ingredients, bufferPercent }) {
+function ReadyBar({ day, focusDate, ingredients, bufferPercent, targetPercent }) {
   const [open, setOpen] = useState(false);
   const list = useMemo(() => ingredients
     .map((item) => ({ item, predicted: day.forecasts[item.name] ?? 0 }))
@@ -209,36 +186,112 @@ function ReadyBar({ day, focusDate, ingredients, bufferPercent }) {
     .map((row) => ({ ...row, prepare: preparedQuantity(row.predicted, row.item.unit, bufferPercent) }))
     .sort((a, b) => b.predicted - a.predicted), [ingredients, day, bufferPercent]);
   const shown = open ? list : list.slice(0, READY_ITEMS);
+  const hasRange = shown.some(({ item }) => day.ranges?.[item.name]);
+  const timesInTen = targetPercent !== null && targetPercent !== undefined ? Math.round(targetPercent / 10) : null;
 
   return <section className={`fc-ready${open ? ' is-open' : ''}`} aria-labelledby="fc-ready-title">
     <div className="fc-ready-title">
       <h3 id="fc-ready-title">Get ready for {dayLong(focusDate)}</h3>
       <p>Includes the {bufferPercent}% buffer</p>
+      {hasRange && timesInTen !== null && <p className="fc-ready-range">Likely use, {timesInTen} times in 10<span className="fc-sr">. The range under each amount is the use before the buffer.</span></p>}
     </div>
     <ul className="fc-ready-items">
-      {shown.map(({ item, predicted, prepare }) => <li key={item.name}>
-        <span className="fc-ready-name">{shortName(item.name)}</span>
-        <b>{amountText(prepare, item.unit)}</b>
-        <small>predicted {amountText(predicted, item.unit)}</small>
-      </li>)}
+      {shown.map(({ item, predicted, prepare }) => {
+        const range = day.ranges?.[item.name];
+        return <li key={item.name}>
+          <span className="fc-ready-name">{shortName(item.name)}</span>
+          <b>{amountText(prepare, item.unit)}</b>
+          {range
+            ? <small><span className="fc-sr">Likely use before the buffer: </span>{rangeText(range, item.unit)}</small>
+            : <small>predicted {amountText(predicted, item.unit)}</small>}
+        </li>;
+      })}
     </ul>
     {list.length > READY_ITEMS && <button type="button" className="fc-btn is-forest fc-ready-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>{open ? 'Show fewer' : `See all ${list.length}`}</button>}
   </section>;
+}
+
+/* ------------------------------------------------------ how it is worked out */
+const PER_UNIT = { kg: 'kg', litre: 'L', loaf_450g: 'loaf', piece: 'piece' };
+const periodText = (iso) => noon(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+
+function MethodsTable({ comparison }) {
+  const windows = Object.keys(comparison.windows);
+  const methods = METHOD_ORDER.filter((method) => windows.every((key) => finite(comparison.windows[key]?.[method]?.mae)));
+  if (!windows.length || !methods.length) return null;
+  const lowest = Object.fromEntries(windows.map((key) => [key, Math.min(...methods.map((method) => Number(comparison.windows[key][method].mae)))]));
+  return <div className="fc-cmp-wrap">
+    <table className="fc-cmp">
+      <caption>{comparison.note || 'Average error (MAE). Lower is better.'}</caption>
+      <thead>
+        <tr>
+          <th scope="col">Method</th>
+          {windows.map((key) => <th scope="col" key={key}>{comparison.windows[key].from && comparison.windows[key].to ? <>{periodText(comparison.windows[key].from)}<small>to {periodText(comparison.windows[key].to)}</small></> : `Period ${key}`}</th>)}
+        </tr>
+      </thead>
+      <tbody>
+        {methods.map((method) => <tr key={method}>
+          <th scope="row">{method}</th>
+          {windows.map((key) => {
+            const value = Number(comparison.windows[key][method].mae);
+            return <td key={key} className={value === lowest[key] ? 'is-best' : ''}>{value.toFixed(2)}{value === lowest[key] && <span className="fc-sr"> (lowest)</span>}</td>;
+          })}
+        </tr>)}
+      </tbody>
+    </table>
+  </div>;
+}
+
+function HowItWorked({ saved, metrics, customerError, result, focusDate, ingredients, bufferPercent, restaurant }) {
+  const day = result?.days[focusDate];
+  let example = null;
+  if (day?.status === 'ok' && day.customers >= 100) {
+    const amount = (item) => day.forecasts[item.name] ?? 0;
+    const pick = ingredients.find((item) => item.name === 'Chicken' && amount(item) > 0) || [...ingredients].sort((a, b) => amount(b) - amount(a))[0];
+    if (pick && amount(pick) > 0) example = { item: pick, qty: amount(pick), rate: Number((amount(pick) / day.customers).toPrecision(3)), customers: day.customers };
+  }
+  const methods = saved.comparison ? METHOD_ORDER.filter((method) => Object.keys(saved.comparison.windows).every((key) => finite(saved.comparison.windows[key]?.[method]?.mae))) : [];
+  const confirmed = Boolean(saved.comparison) && methods.includes('Per-customer use') && methods.length > 1
+    && Object.keys(saved.comparison.windows).every((key) => methods.every((method) => method === 'Per-customer use' || Number(saved.comparison.windows[key]['Per-customer use'].mae) < Number(saved.comparison.windows[key][method].mae)));
+  const warnings = [...new Set([metrics?.warning, saved.comparison?.warning].filter(Boolean))];
+  const buffer = saved.buffers.find((row) => Number(row.percent) === bufferPercent);
+
+  return <details className="fc-how">
+    <summary>How this is worked out</summary>
+    <ol className="fc-how-steps">
+      <li>
+        <b>Step 1, machine learning.</b> A Ridge Regression model predicts the customers from the restaurant, the weekday, the weather, holiday or festival and the season.{finite(customerError) ? ` On its test days the customer number was off by about ${Number(customerError)}% on average.` : ''} If you type the customers for a day, your number is used for that day.
+      </li>
+      <li>
+        <b>Step 2, calculation.</b> Each amount is the average use per customer of that ingredient at that restaurant, times the customers. This is a calculation, not a model. The weather, holiday and date change the amounts only through the customers.
+        {example && <span className="fc-how-eg"> Example: {restaurant} uses about {example.rate} {PER_UNIT[example.item.unit] || 'unit'} of {shortName(example.item.name)} per customer. For {count(example.customers)} customers on {dayLong(focusDate)}: {example.rate} {'\u00d7'} {count(example.customers)} = {amountText(example.qty, example.item.unit)}{example.item.unit === 'piece' ? ' pieces' : ''}.</span>}
+      </li>
+      <li>
+        <b>Step 3, your choice.</b> The safety buffer ({bufferPercent}% now) is added on top of the calculated amount, and whole items are rounded up.{saved.targetPercent !== null ? ' The likely use in the Get ready bar is the use before the buffer.' : ''}
+        {buffer && finite(buffer.short_percent) && finite(buffer.left_over_percent) ? ` With a ${bufferPercent}% buffer, an ingredient ran short in about ${Math.round(buffer.short_percent)}% of the test cases, and about ${Math.round(buffer.left_over_percent)}% was left over.` : ''}
+      </li>
+    </ol>
+    {saved.comparison && methods.length > 0 && <>
+      <h3 className="fc-how-h">Methods we tested</h3>
+      <MethodsTable comparison={saved.comparison} />
+      <p className="fc-how-p">
+        {confirmed ? 'The per-customer method had the lowest error on this dataset, so the app uses it. ' : ''}Another method may do better on real sales records.
+      </p>
+    </>}
+    {warnings.length > 0 && <ul className="fc-how-warn">{warnings.map((text) => <li key={text}>{text}</li>)}</ul>}
+  </details>;
 }
 
 /* ------------------------------------------------------------------- panel */
 // Restaurant, weather and holiday come from the page header; the page also loads the options once and hands them down.
 // heroCustomers = { status: 'loading' | 'ready' | 'error', value }: the customer number of the selected day from the header.
 // weekDates = the seven days of the header's day strip.
-export default function IngredientForecastPanel({ selectedDate, onSelectDate, weekDates, isWide, options, optionsError, optionsLoading, onRetryOptions, restaurant, weather, isHoliday, heroCustomers }) {
+export default function IngredientForecastPanel({ selectedDate, onSelectDate, weekDates, isWide, options, optionsError, optionsLoading, onRetryOptions, restaurant, weather, isHoliday, heroCustomers, customerErrorPercent }) {
   const [typedByDate, setTypedByDate] = useState({}); // customers typed for one day each
   const [bufferPercent, setBufferPercent] = useState(10);
-  const [historyBy, setHistoryBy] = useState({}); // restaurant -> ingredient -> { previous_day_qty, avg_7day_qty }
-  const [result, setResult] = useState(null); // { choices, days: { date: { status, customers, forecasts } } }
+  const [result, setResult] = useState(null); // { choices, days: { date: { status, customers, forecasts, ranges } } }
   const [progress, setProgress] = useState(null);
   const [showAll, setShowAll] = useState(false);
-  const [recentOpen, setRecentOpen] = useState(false);
-  const [typical, setTypical] = useState({}); // restaurant -> { status, amounts }
   const runId = useRef(0);
   const mounted = useRef(true);
 
@@ -247,10 +300,6 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
   useEffect(() => { setTypedByDate({}); }, [restaurant]);
 
   const ingredients = options?.ingredients ?? [];
-  const history = historyBy[restaurant] || NO_HISTORY;
-  const payload = useMemo(() => historyPayload(history), [history]);
-  const historyKey = JSON.stringify(payload);
-  const typedCount = Object.keys(payload).length;
 
   const heroReady = heroCustomers?.status === 'ready';
   const own = Object.prototype.hasOwnProperty.call(typedByDate, selectedDate);
@@ -266,28 +315,12 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
   const used = result?.choices;
   const usedCustomers = result?.days[selectedDate]?.customers;
   const stale = Boolean(result && used && (
-    used.restaurant !== restaurant || used.weather !== weather || used.weekKey !== weekKey || used.holidayDate !== holidayDate || used.historyKey !== historyKey
+    used.restaurant !== restaurant || used.weather !== weather || used.weekKey !== weekKey || used.holidayDate !== holidayDate
     || (customersValue !== null && usedCustomers !== null && usedCustomers !== undefined && usedCustomers !== customersValue)
   ));
   const focusDate = result ? (result.days[selectedDate] ? selectedDate : used.selectedDate) : selectedDate;
   const dayStates = result ? used.dates.map((date) => result.days[date]) : [];
   const allFailed = Boolean(result && !running && dayStates.every((day) => day?.status === 'error'));
-
-  // The typical amounts of the restaurant are loaded the first time the dialog opens.
-  useEffect(() => {
-    if (!recentOpen || !restaurant || ['ready', 'loading'].includes(typical[restaurant]?.status)) return;
-    setTypical((previous) => ({ ...previous, [restaurant]: { status: 'loading' } }));
-    fetchTypicalUse(restaurant)
-      .then((data) => { if (mounted.current) setTypical((previous) => ({ ...previous, [restaurant]: { status: 'ready', amounts: Object.fromEntries((data.items || []).map((row) => [row.ingredient, row.typical_daily_qty])) } })); })
-      .catch(() => { if (mounted.current) setTypical((previous) => ({ ...previous, [restaurant]: { status: 'error' } })); });
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [recentOpen, restaurant]);
-
-  const updateHistory = (ingredient, field, value) => {
-    if (value !== '' && !(Number(value) >= 0)) return; // 0 or more only
-    setHistoryBy((previous) => ({ ...previous, [restaurant]: { ...previous[restaurant], [ingredient]: { ...previous[restaurant]?.[ingredient], [field]: value } } }));
-  };
-  const clearHistory = () => setHistoryBy((previous) => ({ ...previous, [restaurant]: {} }));
 
   const typeCustomers = (value) => {
     if (value !== '' && !(Number(value) >= 0)) return;
@@ -303,7 +336,7 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
     const run = runId.current;
     const current = () => mounted.current && runId.current === run;
     const choices = {
-      restaurant, weather, weekKey, dates: weekDates, selectedDate, holidayDate, historyKey, history: payload,
+      restaurant, weather, weekKey, dates: weekDates, selectedDate, holidayDate, typedSelected: own,
       typed: Object.fromEntries(Object.entries(typedByDate).filter(([date, value]) => date !== selectedDate && weekDates.includes(date) && validQty(value)).map(([date, value]) => [date, Math.round(Number(value))])),
     };
     const order = [selectedDate, ...weekDates.filter((date) => date !== selectedDate)];
@@ -350,7 +383,12 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
     : !own && heroReady ? `From the number above the page, for ${dayLong(selectedDate)} only.`
     : own ? `Your number, for ${dayLong(selectedDate)} only.` : '';
   const focusState = result?.days[focusDate];
-  const chosen = used || { restaurant, weather, holidayDate, history: payload };
+  const saved = savedResults(metrics);
+  const bufferInfo = saved.buffers.find((row) => Number(row.percent) === bufferPercent);
+  const bufferText = bufferInfo && finite(bufferInfo.short_percent) && finite(bufferInfo.left_over_percent)
+    ? `With a ${bufferPercent}% buffer, an ingredient ran short in about ${Math.round(bufferInfo.short_percent)}% of the test cases, and about ${Math.round(bufferInfo.left_over_percent)}% was left over.`
+    : '';
+  const typedDate = used ? (used.typedSelected ? used.selectedDate : null) : own ? selectedDate : null;
 
   return <section className="fc-daily" aria-label="Daily use forecast">
     <div className="fc-dk-bar">
@@ -375,6 +413,7 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
         {running ? <><Loader2 size={16} className="fc-spin" aria-hidden="true" /> Predicting{'\u2026'}</> : 'Predict ingredients'}
       </button>
     </div>
+    {bufferText && <p className="fc-dk-buffer" aria-live="polite">{bufferText}</p>}
     <p id="fc-daily-customers-note" className="fc-dk-note" aria-live="polite">
       {noteText}{showUse && <> <button type="button" className="fc-link" onClick={useHeroNumber}>Use {Number(heroCustomers.value).toLocaleString('en-LK')}</button></>}
       {' '}Using {restaurant || 'no restaurant'} and {weather ? weather.toLowerCase() : 'no'} weather for all seven days{isHoliday ? '; the holiday counts for the selected day only' : ''}.
@@ -383,9 +422,8 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
     <div className="fc-wk-head">
       <div>
         <h2 className="fc-h2">Ingredients for the week</h2>
-        <p className="fc-lead">Taller bars mean more use. The chosen weather is used for all seven days, so later days are less certain.</p>
+        <p className="fc-lead">Machine learning (Ridge Regression) predicts the customers. Each amount is the average use per customer times those customers.{typedDate ? ` You typed the customers for ${dayLong(typedDate)}.` : ''}</p>
       </div>
-      <button type="button" className="fc-btn is-outline" onClick={() => setRecentOpen(true)}><History size={17} aria-hidden="true" /> Check recent use{typedCount > 0 ? ` (${typedCount})` : ''}</button>
     </div>
 
     {running && <p className="fc-dk-status" role="status"><Loader2 size={16} className="fc-spin" aria-hidden="true" /> Predicting day {progress.step} of {progress.total}</p>}
@@ -403,23 +441,11 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
 
     {result && !allFailed && <>
       <WeekTable result={result} dates={used.dates} focusDate={focusDate} ingredients={ingredients} showAll={showAll} onToggleAll={() => setShowAll((value) => !value)} onRetryDay={retryDay} onSelectDate={onSelectDate} isWide={isWide} />
-      {focusState?.status === 'ok' && <ReadyBar day={focusState} focusDate={focusDate} ingredients={ingredients} bufferPercent={bufferPercent} />}
+      {focusState?.status === 'ok' && <ReadyBar day={focusState} focusDate={focusDate} ingredients={ingredients} bufferPercent={bufferPercent} targetPercent={saved.targetPercent} />}
     </>}
 
-    <p className="fc-foot">Random Forest model{metrics ? ` tested on ${count(metrics.testing_rows ?? 0)} rows: R\u00b2 ${Number(metrics.R2).toFixed(3)}, average error ${Number(metrics.MAE).toFixed(2)}` : ''}. Daily figures are estimates, not recorded sales, so real results can differ.</p>
+    <p className="fc-foot">{saved.tested && saved.rows !== null ? `Tested on ${count(saved.rows)} rows with predicted customers: R\u00b2 ${Number(saved.tested.r2).toFixed(3)}, average error ${Number(saved.tested.mae).toFixed(2)}. ` : ''}Daily figures are estimates, not recorded sales, so real results can differ.</p>
 
-    <details className="fc-how">
-      <summary>How this is worked out</summary>
-      <ul>
-        <li>A Random Forest model predicts the use of each ingredient on one day{metrics ? `. On its test data, R\u00b2 was ${Number(metrics.R2).toFixed(3)} and the average error (MAE) was ${Number(metrics.MAE).toFixed(2)}` : ''}.</li>
-        <li>{result ? `Choices used for this prediction: ${chosen.restaurant}, ${String(chosen.weather).toLowerCase()} weather for all seven days, ${chosen.holidayDate ? `holiday or festival on ${dayLong(chosen.holidayDate)} only` : 'no holiday'}, and ${Object.keys(chosen.history).length ? `typed recent use for ${Object.keys(chosen.history).length} ${Object.keys(chosen.history).length === 1 ? 'ingredient' : 'ingredients'}` : 'no typed recent use'}.` : 'The choices used are listed here after the first prediction.'}</li>
-        <li>Yesterday&rsquo;s use and the 7-day average matter most, then the number of customers.</li>
-        <li>Empty recent-use fields use this restaurant&rsquo;s typical amounts, the average daily use in the model&rsquo;s training period. Amounts you type are used as typed.</li>
-        <li>The safety buffer is added after the prediction, and whole items are rounded up.</li>
-        {metrics?.warning && <li>{metrics.warning}</li>}
-      </ul>
-    </details>
-
-    {recentOpen && <RecentUseDialog ingredients={ingredients} restaurant={restaurant} history={history} typical={typical[restaurant]} onChange={updateHistory} onClear={clearHistory} onClose={() => setRecentOpen(false)} />}
+    <HowItWorked saved={saved} metrics={metrics} customerError={customerErrorPercent} result={result} focusDate={focusDate} ingredients={ingredients} bufferPercent={bufferPercent} restaurant={used?.restaurant || restaurant} />
   </section>;
 }

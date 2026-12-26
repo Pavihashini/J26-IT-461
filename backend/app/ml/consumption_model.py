@@ -1,31 +1,25 @@
-"""Loads the ingredient consumption Random Forest and turns requests into predictions."""
+"""Ingredient forecast from the average use per customer.
+
+forecast = (average use per customer of one ingredient at one restaurant) x (expected customers)
+
+This is a calculation, not a trained model. The table of averages is built by train_usage_rates.py
+from the training period (before 16 August 2026). The daily figures behind it are estimates, not
+recorded sales. If the table is rebuilt from real records, the test results in the JSON files change
+with it. The expected customers come from the Ridge Regression in customer_model.py, or are typed.
+"""
 
 from __future__ import annotations
 
 import csv
+import json
 import logging
-import warnings
-from datetime import date
 from functools import lru_cache
 from pathlib import Path
-from typing import Any
 
-import pandas as pd
-
-MODEL_PATH = (
-    Path(__file__).resolve().parents[2]
-    / "model"
-    / "EXPIRY AWARE"
-    / "ingredient_consumption_random_forest.joblib"
-)
-METRICS_PATH = MODEL_PATH.with_name("training_metrics.json")
-
-# Typical daily use per restaurant and ingredient: the average daily use from the model's
-# training period (before 16 August 2026), based on Kalpana's Hotel menu data. Daily figures
-# are estimates, not recorded sales. The model leans on yesterday's use and the 7-day average,
-# so when those are empty this table fills them instead of one median number for everybody.
-# If the models are retrained on real records, rebuild this table from the same records.
-TYPICAL_USE_PATH = Path(__file__).resolve().parents[2] / "model" / "consumption" / "typical_use.csv"
+USAGE_DIR = Path(__file__).resolve().parents[2] / "model" / "consumption"
+USAGE_RATES_PATH = USAGE_DIR / "usage_rates.csv"
+METRICS_PATH = USAGE_DIR / "usage_rate_metrics.json"
+COMPARISON_PATH = USAGE_DIR / "model_comparison.json"
 
 logger = logging.getLogger(__name__)
 
@@ -50,124 +44,77 @@ RESTAURANT_DISTRICTS = {
     "Trincomalee Harbour Foods": "Trincomalee",
 }
 
-# The model was trained with one unit per ingredient; kg is the default.
-INGREDIENT_UNITS = {
-    "Bread": "loaf_450g",
-    "Coconut": "piece",
-    "Coconut milk": "litre",
-    "Coconut oil": "litre",
-    "Egg": "piece",
-    "Fresh milk": "litre",
-}
-
-FEATURE_COLUMNS = [
-    "restaurant_name",
-    "district",
-    "ingredient_name",
-    "unit",
-    "day_of_week",
-    "weather_simulated",
-    "estimated_customers",
-    "is_weekend",
-    "holiday_or_festival_proxy",
-    "month",
-    "day_of_month",
-    "day_of_year",
-    "previous_day_consumed_qty",
-    "previous_7day_avg_consumed_qty",
-]
-
 
 @lru_cache(maxsize=1)
-def get_model() -> Any:
-    """Load the pipeline once; the file is large, so it is read lazily."""
-    import joblib
+def get_table() -> dict[tuple[str, str], tuple[str, float]]:
+    """(restaurant, ingredient) -> (unit, average use per customer). Read once.
 
-    if not MODEL_PATH.exists():
-        raise FileNotFoundError(f"Model file not found: {MODEL_PATH}")
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        return joblib.load(MODEL_PATH)
-
-
-@lru_cache(maxsize=1)
-def typical_use_table() -> dict[tuple[str, str], float]:
-    """(restaurant, ingredient) -> typical daily use; read once. Empty when the file cannot be read."""
+    Raises FileNotFoundError when the file is missing and ValueError when it is broken, so the
+    API can answer 503 in both cases.
+    """
+    if not USAGE_RATES_PATH.exists():
+        raise FileNotFoundError(f"Usage table not found: {USAGE_RATES_PATH}")
     try:
-        with TYPICAL_USE_PATH.open(encoding="utf-8-sig", newline="") as handle:
-            return {
-                (row["restaurant_name"], row["ingredient_name"]): float(row["typical_daily_qty"])
+        with USAGE_RATES_PATH.open(encoding="utf-8-sig", newline="") as handle:
+            table = {
+                (row["restaurant_name"], row["ingredient_name"]): (row["unit"], float(row["qty_per_customer"]))
                 for row in csv.DictReader(handle)
             }
-    except (OSError, KeyError, ValueError) as error:
-        logger.warning("Typical use table could not be read (%s); empty history uses the model's own fill.", error)
-        return {}
-
-
-@lru_cache(maxsize=None)
-def _warn_missing_typical(restaurant: str, ingredient: str) -> None:
-    logger.warning("No typical use for %s / %s; empty history uses the model's own fill.", restaurant, ingredient)
-
-
-def typical_use(restaurant: str, ingredient: str) -> float | None:
-    value = typical_use_table().get((restaurant, ingredient))
-    if value is None and typical_use_table():
-        _warn_missing_typical(restaurant, ingredient)
-    return value
+    except (OSError, KeyError, TypeError, ValueError) as error:
+        raise ValueError("The usage table could not be read.") from error
+    if not table or any(not rate >= 0 for _, rate in table.values()):
+        raise ValueError("The usage table is empty or has invalid amounts.")
+    ingredients = {ingredient for _, ingredient in table}
+    if any((restaurant, ingredient) not in table for restaurant in RESTAURANT_DISTRICTS for ingredient in ingredients):
+        raise ValueError("The usage table does not cover every restaurant and ingredient.")
+    return table
 
 
 def ingredient_names() -> list[str]:
-    encoder = get_model().named_steps["preprocessor"].named_transformers_["categorical"].named_steps["encoder"]
-    return [str(name) for name in encoder.categories_[2]]
+    return sorted({ingredient for _, ingredient in get_table()})
 
 
 def unit_for(ingredient: str) -> str:
-    return INGREDIENT_UNITS.get(ingredient, "kg")
+    for (_, name), (unit, _) in get_table().items():
+        if name == ingredient:
+            return unit
+    return "kg"
 
 
-def build_features(
-    *,
-    restaurant: str,
-    forecast_date: date,
-    customers: int,
-    weather: str,
-    is_holiday: bool,
-    ingredients: list[str],
-    previous_day: dict[str, float],
-    avg_7day: dict[str, float],
-) -> pd.DataFrame:
-    is_weekend = forecast_date.weekday() >= 5
+def forecast_amounts(restaurant: str, customers: int, ingredients: list[str] | None = None) -> dict[str, float]:
+    """Expected use per ingredient for one day: average use per customer x customers, never below 0.
 
-    def lag(typed: dict[str, float], name: str) -> float:
-        # A typed number always wins, also 0. Otherwise the typical use of this restaurant and
-        # ingredient. If that is missing too, NaN: the pipeline's median imputer fills it as before.
-        if name in typed:
-            return typed[name]
-        typical = typical_use(restaurant, name)
-        return float("nan") if typical is None else typical
-
-    rows = [
-        {
-            "restaurant_name": restaurant,
-            "district": RESTAURANT_DISTRICTS[restaurant],
-            "ingredient_name": name,
-            "unit": unit_for(name),
-            "day_of_week": forecast_date.strftime("%A"),
-            "weather_simulated": weather,
-            "estimated_customers": customers,
-            "is_weekend": int(is_weekend),
-            "holiday_or_festival_proxy": int(is_holiday),
-            "month": forecast_date.month,
-            "day_of_month": forecast_date.day,
-            "day_of_year": forecast_date.timetuple().tm_yday,
-            "previous_day_consumed_qty": lag(previous_day, name),
-            "previous_7day_avg_consumed_qty": lag(avg_7day, name),
-        }
-        for name in ingredients
-    ]
-    return pd.DataFrame(rows, columns=FEATURE_COLUMNS)
+    Date, weather and holidays change the amounts only through the customer number.
+    """
+    table = get_table()
+    names = ingredient_names() if ingredients is None else ingredients
+    return {name: max(0.0, table[(restaurant, name)][1] * customers) for name in names}
 
 
-def predict_consumption(features: pd.DataFrame) -> list[float]:
-    predictions = get_model().predict(features)
-    return [max(0.0, float(value)) for value in predictions]
+def _read_json(path: Path) -> dict | None:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        logger.warning("Could not read %s.", path.name)
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def usage_metrics() -> dict | None:
+    """Saved test results of the per-customer method; None when the file is missing."""
+    return _read_json(METRICS_PATH)
+
+
+def comparison() -> dict | None:
+    """Saved comparison with other methods; None when the file is missing."""
+    return _read_json(COMPARISON_PATH)
+
+
+def likely_range() -> tuple[float, float] | None:
+    """Factors that turn a forecast into a likely low and high use (before any safety buffer)."""
+    metrics = usage_metrics()
+    try:
+        low, high = float(metrics["range"]["low"]), float(metrics["range"]["high"])
+    except (TypeError, KeyError, ValueError):
+        return None
+    return (low, high) if 0 <= low <= high else None

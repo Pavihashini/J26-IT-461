@@ -1,0 +1,79 @@
+{
+  "model": "Per-customer use",
+  "target": "consumed_qty",
+  "trained_until": "2026-08-15",
+  "training_rows": 144000,
+  "testing_rows": 31200,
+  "windows": {
+    "A": {
+      "with_known_customers": {
+        "mae": 0.403,
+        "wape_percent": 11.0,
+        "r2": 0.978
+      },
+      "with_predicted_customers": {
+        "mae": 0.487,
+        "wape_percent": 13.3,
+        "r2": 0.964
+      }
+    },
+    "B": {
+      "with_known_customers": {
+        "mae": 0.389,
+        "wape_percent": 11.0,
+        "r2": 0.979
+      },
+      "with_predicted_customers": {
+        "mae": 0.469,
+        "wape_percent": 13.3,
+        "r2": 0.965
+      }
+    },
+    "C": {
+      "with_known_customers": {
+        "mae": 0.414,
+        "wape_percent": 11.0,
+        "r2": 0.979
+      },
+      "with_predicted_customers": {
+        "mae": 0.5,
+        "wape_percent": 13.4,
+        "r2": 0.966
+      }
+    }
+  },
+  "range": {
+    "low": 0.796,
+    "high": 1.226,
+    "target_percent": 80,
+    "test_coverage_percent": 80.0
+  },
+  "buffers": [
+    {
+      "percent": 0,
+      "short_percent": 50.1,
+      "left_over_percent": 6.3
+    },
+    {
+      "percent": 5,
+      "short_percent": 39.5,
+      "left_over_percent": 9.0
+    },
+    {
+      "percent": 10,
+      "short_percent": 29.6,
+      "left_over_percent": 12.3
+    },
+    {
+      "percent": 15,
+      "short_percent": 20.5,
+      "left_over_percent": 16.0
+    },
+    {
+      "percent": 20,
+      "short_percent": 13.3,
+      "left_over_percent": 20.2
+    }
+  ],
+  "warning": "Daily figures are estimates, not recorded sales. These results do not prove real-world accuracy."
+}

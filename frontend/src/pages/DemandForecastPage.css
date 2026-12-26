@@ -173,9 +173,23 @@
 .fc-how summary::-webkit-details-marker { display: none; }
 .fc-how summary::before { content: '+'; display: inline-grid; place-items: center; width: 26px; height: 26px; margin-right: 12px; border-radius: 50%; background: var(--fc-grey); font: 700 18px/1 var(--fc-display); }
 .fc-how[open] summary::before { content: '\2212'; }
-.fc-how ul { display: flex; flex-direction: column; gap: 8px; padding: 2px 0 8px 38px; }
+.fc-how ul, .fc-how ol { display: flex; flex-direction: column; gap: 10px; padding: 2px 0 8px 38px; }
 .fc-how li { position: relative; font-size: 15.5px; line-height: 1.5; color: var(--fc-muted); }
 .fc-how li::before { content: ''; position: absolute; left: -16px; top: .62em; width: 6px; height: 6px; border-radius: 50%; background: var(--fc-leaf); }
+.fc-how li b { color: var(--fc-ink); }
+.fc-how-h { margin: 14px 0 8px 38px; font: 700 17px/1.3 var(--fc-display); }
+.fc-how-p { margin: 12px 0 0 38px; font-size: 15.5px; line-height: 1.5; color: var(--fc-muted); }
+.fc-how-warn { margin-top: 10px; }
+.fc-cmp-wrap { max-width: 660px; margin-left: 38px; overflow-x: auto; }
+.fc-cmp { width: 100%; min-width: 0; border-collapse: collapse; }
+.fc-cmp caption { caption-side: bottom; padding-top: 8px; font-size: 14px; line-height: 1.45; text-align: left; color: var(--fc-muted); }
+.fc-cmp th, .fc-cmp td { padding: 9px 12px 9px 0; border: 0; border-bottom: 1px solid var(--fc-line); background: none; text-align: left; text-transform: none; letter-spacing: 0; white-space: normal; font-size: 15px; color: var(--fc-ink); }
+.fc-cmp thead th { vertical-align: bottom; font-weight: 600; color: var(--fc-muted); }
+.fc-cmp thead th small { display: block; font-size: 13px; font-weight: 400; }
+.fc-cmp tbody tr { background: none; }
+.fc-cmp tbody tr:last-child th, .fc-cmp tbody tr:last-child td { border-bottom: 1px solid var(--fc-line); }
+.fc-cmp tbody th { font-weight: 600; }
+.fc-cmp td.is-best { font-weight: 700; color: var(--fc-forest); }
 
 /* ---------- The card on the right ---------- */
 .fc-card-col { display: flex; flex-direction: column; min-width: 0; }
@@ -334,7 +348,8 @@
 .fc-bufopt input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
 .fc-bufopt:has(input:focus-visible) { outline: 3px solid var(--fc-leaf); outline-offset: 2px; }
 .fc-dk-go { margin-left: auto; min-height: 54px; padding: 0 26px; font-size: 17px; }
-.fc-dk-note { margin-top: 10px; font-size: 14.5px; line-height: 1.45; color: var(--fc-muted); }
+.fc-dk-buffer { margin-top: 14px; padding-left: 26px; font-size: 16px; line-height: 1.45; color: var(--fc-muted); }
+.fc-dk-note { margin-top: 10px; padding-left: 26px; font-size: 14.5px; line-height: 1.45; color: var(--fc-muted); }
 .fc-dk-note .is-error { font-weight: 600; color: var(--fc-dark-red); }
 .fc-dk-status { display: flex; align-items: center; gap: 8px; margin-top: 16px; font-size: 15px; font-weight: 600; color: var(--fc-forest); }
 .fc-wk-head { display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between; gap: 12px 20px; margin-top: 34px; }
@@ -376,7 +391,7 @@
 .fc-wk-sub { display: block; font-size: 14.5px; line-height: 1.3; color: var(--fc-muted); }
 
 .fc-ready { display: flex; flex-wrap: wrap; align-items: center; gap: 16px 28px; margin-top: 28px; padding: 24px 28px; border-radius: 22px; background: var(--fc-soft-yellow); }
-.fc-ready-title { flex: 0 0 auto; max-width: 150px; }
+.fc-ready-title { flex: 0 0 auto; max-width: 215px; }
 .fc-ready-title h3 { font: 700 21px/1.25 var(--fc-display); }
 .fc-ready-title p { margin-top: 2px; font-size: 14.5px; color: #4a3b12; }
 .fc-ready-items { display: flex; flex: 1 1 360px; flex-wrap: wrap; gap: 14px 18px; min-width: 0; }
@@ -388,24 +403,6 @@
 .fc-ready.is-open .fc-ready-items { flex-basis: 100%; order: 3; }
 .fc-foot { margin-top: 18px; font-size: 14px; line-height: 1.5; color: var(--fc-muted); }
 
-.fc-dialog.is-wide { width: min(640px, 100%); }
-.fc-rec-sub { margin-top: 8px; font-size: 14px; line-height: 1.45; color: var(--fc-muted); }
-.fc-rec-search { position: relative; margin-top: 14px; }
-.fc-rec-search svg { position: absolute; top: 14px; left: 14px; color: var(--fc-muted); pointer-events: none; }
-.fc-rec-search input { width: 100%; height: 46px; padding: 0 14px 0 42px; border: 1.5px solid var(--fc-field); border-radius: 12px; background: #fff; color: var(--fc-ink); font-size: 16px; }
-.fc-rec-scroll { max-height: min(48vh, 440px); margin-top: 12px; overflow-y: auto; border-top: 1px solid var(--fc-line); }
-.fc-rec { width: 100%; min-width: 0; border-collapse: collapse; table-layout: fixed; }
-.fc-rec th, .fc-rec td { padding: 6px 6px 6px 0; border: 0; border-bottom: 1px solid var(--fc-line); background: none; text-align: left; text-transform: none; letter-spacing: 0; color: var(--fc-ink); }
-.fc-rec thead th { white-space: normal; position: sticky; top: 0; z-index: 1; padding-top: 10px; padding-bottom: 8px; background: #fff; font-size: 14px; font-weight: 600; color: var(--fc-muted); }
-.fc-rec tbody th { font-size: 16px; font-weight: 700; line-height: 1.25; overflow-wrap: anywhere; }
-.fc-rec tbody th span, .fc-rec tbody th small { display: block; }
-.fc-rec tbody th small { font-size: 13.5px; font-weight: 400; color: var(--fc-muted); }
-.fc-rec th:first-child { width: 38%; }
-.fc-rec input { width: 100%; min-width: 0; height: 44px; padding: 0 10px; border: 1.5px solid var(--fc-field); border-radius: 10px; background: #fff; color: var(--fc-ink); font-size: 16px; }
-.fc-rec input::placeholder, .fc-rec-search input::placeholder { color: #66766c; }
-.fc-rec input:focus, .fc-rec-search input:focus { outline: 3px solid rgba(42, 122, 79, .25); outline-offset: 0; border-color: var(--fc-leaf); }
-.fc-rec-none { padding: 16px 0; color: var(--fc-muted); }
-.fc-rec-foot { display: flex; justify-content: space-between; gap: 12px; margin-top: 16px; }
 
 @media (min-width: 1200px) {
   .fc-wk-days { display: none; }
@@ -426,7 +423,6 @@
   .fc-buf { width: 100%; }
   .fc-dk-group:has(.fc-buf) { width: 100%; }
   .fc-wk-head .fc-h2 { font-size: 24px; }
-  .fc-wk-head .fc-btn { width: 100%; }
   .fc-wk-days { grid-template-columns: repeat(4, minmax(0, 1fr)); }
   .fc-wk .fc-wk-name { width: 34%; }
   .fc-wk .fc-wk-total { width: 36%; }
@@ -436,7 +432,6 @@
   .fc-ready-items { flex-basis: 100%; gap: 12px 22px; }
   .fc-ready-more { width: 100%; margin-left: 0; }
   .fc-ready.is-open .fc-ready-items { order: 0; }
-  .fc-rec-foot .fc-btn { flex: 1 1 0; }
 }
 
 /* ---------- Notice ---------- */

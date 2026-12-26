@@ -312,8 +312,9 @@ function BuyView({ planner }) {
   const parts = [list.own > 0 && `${rupees(list.own)} from your own prices`, list.guide > 0 && `${rupees(list.guide)} from guide prices`].filter(Boolean).join(', ');
   const when = result.date === isoDaysFromNow(0) ? 'today' : result.date === isoDaysFromNow(1) ? 'tomorrow' : dateText(result.date);
   const customerPercent = result.customerError !== null && Number.isFinite(Number(result.customerError)) ? Math.round(Number(result.customerError)) : null;
-  const r2 = Number(options.metrics?.R2);
-  const score = options.metrics?.R2 !== undefined && options.metrics?.R2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
+  const savedR2 = options.metrics?.windows?.A?.with_predicted_customers?.r2;
+  const r2 = Number(savedR2);
+  const score = savedR2 !== undefined && savedR2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
   const printedRef = useRef(null);
   const [downloaded, setDownloaded] = useState(false);
   useEffect(() => { setDownloaded(false); }, [result]);
@@ -349,7 +350,7 @@ function BuyView({ planner }) {
   return <>
     <div className="iv-ml-head">
       <h2 className="iv-plan-h">Buy for {when}</h2>
-      <span className="iv-pill is-low">Random Forest model</span>
+      <span className="iv-pill is-low">Customer-based forecast</span>
     </div>
     <p className="iv-plan-sub">Predicted for {result.restaurant}: {list.summary}.</p>
     {rows.length > 0 && <div className="iv-ml-total">

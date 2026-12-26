@@ -18,7 +18,7 @@ const TABS = [
   { id: 'ingredients', label: 'Ingredients needed' },
   { id: 'daily', label: 'Daily use forecast' },
 ];
-const NOTICE = 'The dish forecasts, guest counts, and recipe quantities above are demonstration data. The ingredient quantity prediction is produced by a Random Forest Regressor trained on simulated data, so it demonstrates the method rather than proving real-world accuracy.';
+const NOTICE = 'The dish forecasts, guest counts, and recipe quantities above are demonstration data. Ingredient amounts are calculated from the average use per customer and the expected customers, which a Ridge Regression model predicts. Daily figures are estimates, not recorded sales, so this demonstrates the method rather than proving real-world accuracy.';
 const DEFAULT_WEATHER = ['Sunny', 'Cloudy', 'Rainy'];
 
 /* ----------------------------------------------------------------- helpers */
@@ -645,7 +645,7 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
     {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} rows={rows} weekday={weekday} factor={factor} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
     {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} rows={rows} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
     <div className="fc-content is-wide" role="tabpanel" id="fc-panel-daily" aria-labelledby="fc-tab-daily" hidden={tab !== 'daily'}>
-      <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} />
+      <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} customerErrorPercent={suggestion.errorPercent} />
     </div>
 
     <div className="fc-notice-wrap"><div className="fc-notice"><Info size={16} aria-hidden="true" /><span>{NOTICE}</span></div></div>

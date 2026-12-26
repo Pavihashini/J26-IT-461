@@ -1,4 +1,3 @@
-import json
 from datetime import date
 
 from fastapi import APIRouter, Depends, HTTPException
@@ -17,30 +16,29 @@ from app.schemas.forecast import (
     PurchaseItem,
     StockPlanRequest,
     StockPlanResponse,
-    TypicalUseItem,
-    TypicalUseResponse,
 )
 from app.services import menu_planner
 
 router = APIRouter(prefix="/api/forecast", tags=["forecast"], dependencies=[Depends(require_admin)])
 
 
-def _load_model() -> None:
+def _load_table() -> None:
+    """The ingredient forecast needs the usage table; without it every forecast answers 503."""
     try:
-        model.get_model()
+        model.get_table()
     except FileNotFoundError as error:
         raise HTTPException(status_code=503, detail=str(error)) from error
-    except Exception as error:  # unreadable or incompatible model file
-        raise HTTPException(status_code=503, detail="The forecasting model could not be loaded.") from error
+    except Exception as error:  # unreadable or broken table
+        raise HTTPException(status_code=503, detail="The usage table could not be loaded.") from error
 
 
 @router.get("/options", response_model=ForecastOptions)
 def forecast_options() -> ForecastOptions:
-    """Restaurants, weather values, and ingredients the model was trained on."""
-    _load_model()
-    metrics = None
-    if model.METRICS_PATH.exists():
-        metrics = json.loads(model.METRICS_PATH.read_text(encoding="utf-8"))
+    """Restaurants, weather values, and ingredients of the usage table, with the saved test results."""
+    _load_table()
+    metrics = model.usage_metrics()
+    if metrics is not None:
+        metrics = {**metrics, "comparison": model.comparison()}
     return ForecastOptions(
         restaurants=list(model.RESTAURANT_DISTRICTS),
         weather=model.WEATHER_OPTIONS,
@@ -49,30 +47,10 @@ def forecast_options() -> ForecastOptions:
     )
 
 
-@router.get("/typical-use", response_model=TypicalUseResponse)
-def typical_use(restaurant_name: str) -> TypicalUseResponse:
-    """Typical daily use of each ingredient at one restaurant (average of the training period).
-
-    Estimated from the model's training data, not recorded sales. These amounts fill empty
-    "yesterday" and "7-day average" fields when a forecast is made.
-    """
-    if restaurant_name not in model.RESTAURANT_DISTRICTS:
-        raise HTTPException(status_code=422, detail="Unknown restaurant.")
-    _load_model()
-    if not model.typical_use_table():
-        raise HTTPException(status_code=503, detail="Typical use amounts are not available.")
-    items = [
-        TypicalUseItem(ingredient=name, unit=model.unit_for(name), typical_daily_qty=value)
-        for name in model.ingredient_names()
-        if (value := model.typical_use(restaurant_name, name)) is not None
-    ]
-    return TypicalUseResponse(restaurant_name=restaurant_name, items=items)
-
-
 @router.post("/consumption", response_model=ConsumptionForecastResponse)
 def forecast_consumption(request: ConsumptionForecastRequest) -> ConsumptionForecastResponse:
-    """Predict next-day consumption per ingredient for one restaurant."""
-    _load_model()
+    """Expected use per ingredient for one restaurant and day: average use per customer x customers."""
+    _load_table()
     if request.restaurant_name not in model.RESTAURANT_DISTRICTS:
         raise HTTPException(status_code=422, detail="Unknown restaurant.")
     if request.weather not in model.WEATHER_OPTIONS:
@@ -86,17 +64,8 @@ def forecast_consumption(request: ConsumptionForecastRequest) -> ConsumptionFore
     if not names:
         raise HTTPException(status_code=422, detail="Select at least one ingredient.")
 
-    features = model.build_features(
-        restaurant=request.restaurant_name,
-        forecast_date=request.forecast_date,
-        customers=request.estimated_customers,
-        weather=request.weather,
-        is_holiday=request.is_holiday,
-        ingredients=names,
-        previous_day={k: v.previous_day_qty for k, v in request.history.items() if v.previous_day_qty is not None},
-        avg_7day={k: v.avg_7day_qty for k, v in request.history.items() if v.avg_7day_qty is not None},
-    )
-    predictions = model.predict_consumption(features)
+    amounts = model.forecast_amounts(request.restaurant_name, request.estimated_customers, names)
+    likely = model.likely_range()
 
     return ConsumptionForecastResponse(
         restaurant_name=request.restaurant_name,
@@ -104,8 +73,14 @@ def forecast_consumption(request: ConsumptionForecastRequest) -> ConsumptionFore
         forecast_date=request.forecast_date,
         day_of_week=request.forecast_date.strftime("%A"),
         forecasts=[
-            IngredientForecast(ingredient=name, unit=model.unit_for(name), predicted_qty=round(value, 2))
-            for name, value in zip(names, predictions)
+            IngredientForecast(
+                ingredient=name,
+                unit=model.unit_for(name),
+                predicted_qty=round(value, 2),
+                low_qty=None if likely is None else round(value * likely[0], 3),
+                high_qty=None if likely is None else round(value * likely[1], 3),
+            )
+            for name, value in amounts.items()
         ],
     )
 
@@ -113,7 +88,7 @@ def forecast_consumption(request: ConsumptionForecastRequest) -> ConsumptionFore
 @router.post("/stock-plan", response_model=StockPlanResponse)
 def stock_plan(request: StockPlanRequest) -> StockPlanResponse:
     """Dishes the remaining stock can make, and the stock to buy for the forecast day."""
-    _load_model()
+    _load_table()
     if request.restaurant_name not in model.RESTAURANT_DISTRICTS:
         raise HTTPException(status_code=422, detail="Unknown restaurant.")
     if request.weather not in model.WEATHER_OPTIONS:
@@ -126,17 +101,8 @@ def stock_plan(request: StockPlanRequest) -> StockPlanResponse:
     if any(quantity < 0 for quantity in request.stock.values()):
         raise HTTPException(status_code=422, detail="Stock quantities cannot be negative.")
 
-    features = model.build_features(
-        restaurant=request.restaurant_name,
-        forecast_date=request.forecast_date,
-        customers=request.estimated_customers,
-        weather=request.weather,
-        is_holiday=request.is_holiday,
-        ingredients=names,
-        previous_day={},
-        avg_7day={},
-    )
-    needed = dict(zip(names, model.predict_consumption(features)))
+    # The same calculation as /consumption, for every ingredient.
+    needed = model.forecast_amounts(request.restaurant_name, request.estimated_customers, names)
 
     purchases = [
         PurchaseItem(

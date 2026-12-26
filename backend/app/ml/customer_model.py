@@ -1,7 +1,7 @@
 """Suggests how many customers to expect, with a Ridge Regression trained on daily customer counts.
 
 The feature code lives here once and is used by both the training script and the API.
-It does not need the ingredient Random Forest file.
+It does not need the ingredient usage table.
 """
 
 from __future__ import annotations

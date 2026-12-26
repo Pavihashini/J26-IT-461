@@ -1,0 +1,78 @@
+{
+  "note": "Average error (MAE) with the real customer number of each day. Lower is better.",
+  "warning": "Daily figures are estimates, not recorded sales. These results do not prove real-world accuracy.",
+  "windows": {
+    "A": {
+      "from": "2026-08-16",
+      "to": "2026-10-19",
+      "Per-customer use": {
+        "mae": 0.403,
+        "wape_percent": 11.0,
+        "r2": 0.978
+      },
+      "Gradient Boosting": {
+        "mae": 0.432,
+        "wape_percent": 11.8,
+        "r2": 0.975
+      },
+      "Random Forest": {
+        "mae": 0.438,
+        "wape_percent": 12.0,
+        "r2": 0.974
+      },
+      "7-day average": {
+        "mae": 0.61,
+        "wape_percent": 16.7,
+        "r2": 0.944
+      }
+    },
+    "B": {
+      "from": "2026-06-12",
+      "to": "2026-08-15",
+      "Per-customer use": {
+        "mae": 0.389,
+        "wape_percent": 11.0,
+        "r2": 0.979
+      },
+      "Gradient Boosting": {
+        "mae": 0.423,
+        "wape_percent": 12.0,
+        "r2": 0.976
+      },
+      "Random Forest": {
+        "mae": 0.429,
+        "wape_percent": 12.2,
+        "r2": 0.974
+      },
+      "7-day average": {
+        "mae": 0.585,
+        "wape_percent": 16.6,
+        "r2": 0.944
+      }
+    },
+    "C": {
+      "from": "2026-04-08",
+      "to": "2026-06-11",
+      "Per-customer use": {
+        "mae": 0.414,
+        "wape_percent": 11.0,
+        "r2": 0.979
+      },
+      "Gradient Boosting": {
+        "mae": 0.453,
+        "wape_percent": 12.1,
+        "r2": 0.976
+      },
+      "Random Forest": {
+        "mae": 0.457,
+        "wape_percent": 12.2,
+        "r2": 0.974
+      },
+      "7-day average": {
+        "mae": 0.622,
+        "wape_percent": 16.6,
+        "r2": 0.947
+      }
+    }
+  }
+}

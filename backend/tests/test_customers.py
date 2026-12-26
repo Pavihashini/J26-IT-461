@@ -100,13 +100,13 @@ class CustomerSuggestionTest(unittest.TestCase):
         finally:
             customer_model.reset_model_cache()
 
-    def test_works_without_the_random_forest_file(self) -> None:
+    def test_works_without_the_usage_table(self) -> None:
         from app.ml import consumption_model
 
-        consumption_model.get_model.cache_clear()
-        with mock.patch.object(consumption_model, "MODEL_PATH", Path("missing-forest.joblib")):
+        consumption_model.get_table.cache_clear()
+        with mock.patch.object(consumption_model, "USAGE_RATES_PATH", Path("missing-usage-rates.csv")):
             self.assertEqual(self.ask("Anuradhapura Rest House", "2026-12-26").status_code, 200)
-        consumption_model.get_model.cache_clear()
+        consumption_model.get_table.cache_clear()
 
 
 class CustomerSuggestionAccessTest(unittest.TestCase):
