@@ -9,7 +9,7 @@ import GuestPage from './pages/GuestPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import WelcomeBanner from './components/WelcomeBanner.jsx';
-import { initialDishes, isoDaysFromNow } from './data/mockData.js';
+import { isoDaysFromNow } from './data/mockData.js';
 import { fetchCurrentUser, fetchHealth, getStoredToken, setSessionToken } from './services/api.js';
 
 const navigation = [
@@ -24,12 +24,7 @@ function Dashboard({ user, onLogout }) {
   const [activeTab, setActiveTab] = useState(allowedNavigation[0]?.id);
   const initialForecastDate = isoDaysFromNow(1);
   const [selectedDate, setSelectedDate] = useState(initialForecastDate);
-  const [prepQuantities, setPrepQuantities] = useState(() => {
-    const date = new Date(`${initialForecastDate}T12:00:00`);
-    const day = date.getDay();
-    const multiplier = day === 0 || day === 6 ? 1.12 : day === 5 ? 1.06 : day === 1 ? 0.94 : 1;
-    return Object.fromEntries(initialDishes.map((dish) => [dish.id, Math.ceil(dish.predicted * multiplier * (1 + dish.safetyPercent / 100))]));
-  });
+  const [prepQuantities, setPrepQuantities] = useState({}); // only the numbers the user typed or changed
   const activeSection = allowedNavigation.find((item) => item.id === activeTab) || allowedNavigation[0];
 
   useEffect(() => {
@@ -54,8 +49,8 @@ function Dashboard({ user, onLogout }) {
     disconnected: 'Backend disconnected',
   }[backendStatus];
 
-  const inventoryView = user.role === 'admin' && activeTab === 'inventory';
-  return <div className={`app-shell${inventoryView ? ' iv-shell' : ''}`}>
+  const adminView = user.role === 'admin' && (activeTab === 'inventory' || activeTab === 'forecast');
+  return <div className={`app-shell${adminView ? ' iv-shell' : ''}`}>
     <aside className="sidebar">
       <div className="brand-lockup"><BrandMark /><div><strong>SmartPlate</strong><span>Restaurant intelligence</span></div></div>
       <div className="workspace-switch"><span className="workspace-logo">GR</span><div><small>WORKSPACE</small><strong>Green Room Bistro</strong></div><span className="workspace-chevron">⌄</span></div>
@@ -80,10 +75,10 @@ function Dashboard({ user, onLogout }) {
       </header>
 
       <div className="content-area">
-        {!inventoryView && <WelcomeBanner user={user} section={activeSection} />}
+        {!adminView && <WelcomeBanner user={user} section={activeSection} />}
 
         {user.role === 'admin' && <>
-          <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} /></div>
+          <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} user={user} onLogout={onLogout} onOpenInventory={() => setActiveTab('inventory')} /></div>
           <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} /></div>
         </>}
         {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}

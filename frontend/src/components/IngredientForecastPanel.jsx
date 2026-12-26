@@ -1,12 +1,12 @@
-import React, { useEffect, useMemo, useState } from 'react';
-import { ChefHat, Cpu, Layers, Loader2 } from 'lucide-react';
-import { fetchConsumptionForecast, fetchForecastOptions } from '../services/api.js';
+import React, { useMemo, useState } from 'react';
+import { ChefHat, Cpu, Info, Layers, Loader2 } from 'lucide-react';
+import { fetchConsumptionForecast } from '../services/api.js';
 import { formatDate } from '../utils.js';
-import { Notice, Panel, StatusBadge } from './Shared.jsx';
 
 const unitLabel = (unit) => (unit === 'loaf_450g' ? 'loaf (450 g)' : unit);
 const BUFFER_OPTIONS = [0, 5, 10, 15, 20];
 const WHOLE_UNITS = ['piece', 'loaf_450g'];
+const MAX_CUSTOMERS = 100000;
 
 // Predicted use plus a safety buffer; whole items are rounded up so the kitchen never under-prepares.
 function preparedQuantity(predicted, unit, bufferPercent) {
@@ -14,34 +14,30 @@ function preparedQuantity(predicted, unit, bufferPercent) {
   return WHOLE_UNITS.includes(unit) ? Math.ceil(withBuffer - 1e-9) : Math.round(withBuffer * 100) / 100;
 }
 
-export default function IngredientForecastPanel({ selectedDate }) {
-  const [options, setOptions] = useState(null);
-  const [optionsError, setOptionsError] = useState('');
-  const [restaurant, setRestaurant] = useState('');
-  const [weather, setWeather] = useState('Sunny');
-  const [customers, setCustomers] = useState(200);
-  const [isHoliday, setIsHoliday] = useState(false);
+function Note({ tone = 'info', children, role }) {
+  return <div className={`fc-callout is-${tone}`} role={role}><Info size={16} aria-hidden="true" /><span>{children}</span></div>;
+}
+
+// Restaurant, weather and holiday come from the page header; the page also loads the options once and hands them down.
+// heroCustomers = { status: 'loading' | 'ready' | 'error', value }: the customer number from the header.
+export default function IngredientForecastPanel({ selectedDate, options, optionsError, optionsLoading, onRetryOptions, restaurant, weather, isHoliday, heroCustomers }) {
+  const [typedCustomers, setTypedCustomers] = useState('');
+  const [ownCustomers, setOwnCustomers] = useState(false);
   const [bufferPercent, setBufferPercent] = useState(10);
   const [history, setHistory] = useState({});
   const [result, setResult] = useState(null);
+  const [used, setUsed] = useState(null); // the choices behind the saved result
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  useEffect(() => {
-    let isCurrent = true;
-    fetchForecastOptions()
-      .then((data) => {
-        if (!isCurrent) return;
-        setOptions(data);
-        setRestaurant((current) => current || data.restaurants[0] || '');
-      })
-      .catch((reason) => {
-        if (isCurrent) setOptionsError(reason.message);
-      });
-    return () => {
-      isCurrent = false;
-    };
-  }, []);
+  const heroReady = heroCustomers?.status === 'ready';
+  const customers = ownCustomers ? typedCustomers : heroReady ? String(heroCustomers.value) : '';
+  const customersOk = customers.trim() !== '' && Number.isFinite(Number(customers)) && Number(customers) >= 0 && Number(customers) <= MAX_CUSTOMERS;
+  const customersValue = customersOk ? Math.round(Number(customers)) : null;
+  const canPredict = Boolean(restaurant) && customersOk && !loading;
+  const showUse = heroReady && ownCustomers && String(heroCustomers.value) !== typedCustomers;
+
+  const stale = Boolean(result && used && (used.restaurant !== restaurant || used.weather !== weather || used.isHoliday !== isHoliday || used.customers !== customersValue || used.date !== selectedDate));
 
   const forecastByIngredient = useMemo(
     () => Object.fromEntries((result?.forecasts || []).map((row) => [row.ingredient, row.predicted_qty])),
@@ -64,9 +60,14 @@ export default function IngredientForecastPanel({ selectedDate }) {
     setHistory((previous) => ({ ...previous, [ingredient]: { ...previous[ingredient], [field]: value } }));
   };
 
+  const typeCustomers = (value) => { setOwnCustomers(true); setTypedCustomers(value); };
+  const useHeroNumber = () => { setOwnCustomers(false); setTypedCustomers(''); };
+
   const runForecast = async () => {
+    if (!canPredict) return;
     setLoading(true);
     setError('');
+    const choices = { restaurant, weather, isHoliday, customers: customersValue, date: selectedDate };
     const payloadHistory = {};
     Object.entries(history).forEach(([ingredient, values]) => {
       const entry = {};
@@ -76,14 +77,16 @@ export default function IngredientForecastPanel({ selectedDate }) {
     });
 
     try {
-      setResult(await fetchConsumptionForecast({
-        restaurant_name: restaurant,
-        forecast_date: selectedDate,
-        estimated_customers: Math.max(0, Math.round(Number(customers) || 0)),
-        weather,
-        is_holiday: isHoliday,
+      const data = await fetchConsumptionForecast({
+        restaurant_name: choices.restaurant,
+        forecast_date: choices.date,
+        estimated_customers: choices.customers,
+        weather: choices.weather,
+        is_holiday: choices.isHoliday,
         history: payloadHistory,
-      }));
+      });
+      setResult(data);
+      setUsed(choices);
     } catch (reason) {
       setError(reason.message);
     } finally {
@@ -93,93 +96,99 @@ export default function IngredientForecastPanel({ selectedDate }) {
 
   const title = 'Required ingredient quantity · Random Forest Regressor';
   const subtitle = `Predicted ingredient consumption for ${formatDate(selectedDate)}, calculated by the trained model in the backend.`;
+  const head = (tag) => <div className="fc-panel-head">
+    <div><h2 className="fc-h2">{title}</h2><p className="fc-lead">{subtitle}</p></div>
+    {tag}
+  </div>;
 
   if (optionsError) {
-    return <Panel title={title} subtitle={subtitle}><Notice tone="warning">The forecasting model is unavailable: {optionsError}</Notice></Panel>;
+    return <section className="fc-daily">
+      {head(null)}
+      <Note tone="warning">The forecasting model is unavailable: {optionsError}</Note>
+      <div className="fc-daily-retry"><button type="button" className="fc-btn is-outline" onClick={onRetryOptions}>Try again</button></div>
+    </section>;
   }
 
   if (!options) {
-    return <Panel title={title} subtitle={subtitle}><div className="model-loading"><Loader2 size={16} className="spin" /> Loading model options…</div></Panel>;
+    return <section className="fc-daily">{head(null)}<div className="fc-loading"><Loader2 size={16} className="fc-spin" aria-hidden="true" /> {optionsLoading ? 'Loading model options…' : 'Model options are not loaded yet.'}</div></section>;
   }
 
-  return <Panel
-    title={title}
-    subtitle={subtitle}
-    action={<span className="micro-tag"><Cpu size={12} /> {options.metrics ? `R² ${options.metrics.R2.toFixed(3)} · MAE ${options.metrics.MAE.toFixed(2)}` : 'Random Forest'}</span>}
-  >
-    <div className="model-form">
-      <label><span>Restaurant</span>
-        <select value={restaurant} onChange={(event) => setRestaurant(event.target.value)}>
-          {options.restaurants.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
-      </label>
-      <label><span>Weather</span>
-        <select value={weather} onChange={(event) => setWeather(event.target.value)}>
-          {options.weather.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
-      </label>
-      <label><span>Expected customers</span>
-        <input type="number" min="0" max="100000" value={customers} onChange={(event) => setCustomers(event.target.value)} />
-      </label>
-      <label className="model-check"><input type="checkbox" checked={isHoliday} onChange={(event) => setIsHoliday(event.target.checked)} /><span>Holiday / festival</span></label>
-      <button type="button" className="button-primary" onClick={runForecast} disabled={loading || !restaurant}>
-        {loading ? <><Loader2 size={15} className="spin" /> Predicting…</> : 'Predict ingredients'}
+  return <section className="fc-daily">
+    {head(<span className="fc-metric"><Cpu size={12} aria-hidden="true" /> {options.metrics ? `R² ${options.metrics.R2.toFixed(3)} · MAE ${options.metrics.MAE.toFixed(2)}` : 'Random Forest'}</span>)}
+
+    <div className="fc-daily-form">
+      <div className="fc-daily-field">
+        <label htmlFor="fc-daily-customers">Expected customers</label>
+        <input id="fc-daily-customers" type="number" inputMode="numeric" min="0" max={MAX_CUSTOMERS} step="1" value={customers} onChange={(event) => typeCustomers(event.target.value)} aria-invalid={customers.trim() !== '' && !customersOk} aria-describedby="fc-daily-customers-note" />
+        <p id="fc-daily-customers-note" className="fc-daily-note" aria-live="polite">
+          {customers.trim() !== '' && !customersOk ? <span className="is-error">Enter a number from 0 to {MAX_CUSTOMERS.toLocaleString('en-LK')}.</span>
+            : heroCustomers?.status === 'loading' && !ownCustomers ? 'Working out the customer number…'
+            : heroCustomers?.status === 'error' && !ownCustomers ? 'The customer number is not available. Type how many customers you expect.'
+            : !ownCustomers && heroReady ? 'From the number above the page.'
+            : ownCustomers ? 'Your number.' : ''}
+          {showUse && <> <button type="button" className="fc-link" onClick={useHeroNumber}>Use {Number(heroCustomers.value).toLocaleString('en-LK')}</button></>}
+        </p>
+      </div>
+      <button type="button" className="fc-btn is-forest fc-daily-go" onClick={runForecast} disabled={!canPredict || !restaurant}>
+        {loading ? <><Loader2 size={15} className="fc-spin" aria-hidden="true" /> Predicting…</> : 'Predict ingredients'}
       </button>
     </div>
+    <p className="fc-daily-using">Using {restaurant || 'no restaurant'}, {weather ? weather.toLowerCase() : 'no weather'}{isHoliday ? ', holiday or festival' : ', regular day'}. Change these at the top of the page.</p>
 
-    {error && <Notice tone="warning">{error}</Notice>}
-    {result && <p className="model-summary">{result.restaurant_name} · {result.day_of_week} · {totalItems} ingredients with predicted use</p>}
+    {error && <Note tone="warning" role="alert">{error}</Note>}
+    {stale && <Note tone="warning" role="status">Your choices changed. Predict again.</Note>}
+    {result && used && <p className="fc-daily-summary">{result.restaurant_name} · {result.day_of_week} · {totalItems} ingredients with predicted use</p>}
 
-    {result && <>
-      <div className="factor-strip">
-        <span className="factor-title"><Layers size={13} /> Demand factors combined in this prediction</span>
-        <span className="factor-chip">Restaurant: {result.restaurant_name}</span>
-        <span className="factor-chip">Day: {result.day_of_week}</span>
-        <span className="factor-chip">Weather: {weather}</span>
-        <span className="factor-chip">Customers: {Math.round(Number(customers) || 0)}</span>
-        <span className="factor-chip">{isHoliday ? 'Holiday / festival' : 'Regular day'}</span>
-        <span className="factor-chip">Recent use: {recentUseCount ? `${recentUseCount} entered` : 'auto'}</span>
+    {result && used && <>
+      <div className="fc-factors">
+        <span className="fc-factor-title"><Layers size={13} aria-hidden="true" /> Demand factors combined in this prediction</span>
+        <span className="fc-chip">Restaurant: {result.restaurant_name}</span>
+        <span className="fc-chip">Day: {result.day_of_week}</span>
+        <span className="fc-chip">Weather: {used.weather}</span>
+        <span className="fc-chip">Customers: {used.customers}</span>
+        <span className="fc-chip">{used.isHoliday ? 'Holiday / festival' : 'Regular day'}</span>
+        <span className="fc-chip">Recent use: {recentUseCount ? `${recentUseCount} entered` : 'auto'}</span>
       </div>
 
-      <div className="prep-recommendation">
-        <div className="prep-heading">
-          <span className="factor-title"><ChefHat size={13} /> Kitchen preparation recommendation</span>
-          <label>Safety buffer
+      <div className="fc-prep">
+        <div className="fc-prep-head">
+          <span className="fc-factor-title"><ChefHat size={13} aria-hidden="true" /> Kitchen preparation recommendation</span>
+          <label className="fc-buffer">Safety buffer
             <select value={bufferPercent} onChange={(event) => setBufferPercent(Number(event.target.value))}>
               {BUFFER_OPTIONS.map((value) => <option key={value} value={value}>{value}%</option>)}
             </select>
           </label>
         </div>
-        <p className="muted">Prepare the highest-use ingredients first: predicted use plus the buffer, rounded up for whole items.</p>
-        {preparation.map((row, index) => <div className="dish-option" key={row.ingredient}>
-          <div><strong>{index + 1}. {row.ingredient}</strong><small>Predicted use {row.predicted_qty.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(unitByIngredient[row.ingredient] || row.unit)}</small></div>
-          <StatusBadge tone="green">Prepare {row.prepare.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(unitByIngredient[row.ingredient] || row.unit)}</StatusBadge>
-        </div>)}
+        <p className="fc-lead is-small">Prepare the highest-use ingredients first: predicted use plus the buffer, rounded up for whole items.</p>
+        <ol className="fc-prep-list">
+          {preparation.map((row, index) => <li key={row.ingredient}>
+            <div><strong>{index + 1}. {row.ingredient}</strong><small>Predicted use {row.predicted_qty.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(unitByIngredient[row.ingredient] || row.unit)}</small></div>
+            <span className="fc-pill">Prepare {row.prepare.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(unitByIngredient[row.ingredient] || row.unit)}</span>
+          </li>)}
+        </ol>
       </div>
     </>}
 
-    <div className="table-wrap">
-      <table>
-        <thead><tr><th>Ingredient</th><th>Yesterday's use</th><th>7-day average</th><th>Predicted consumption</th></tr></thead>
-        <tbody>
-          {options.ingredients.map((item) => {
-            const predicted = forecastByIngredient[item.name];
-            return <tr key={item.name}>
-              <td><div className="table-primary">{item.name}</div><div className="table-secondary">{unitLabel(item.unit)}</div></td>
-              <td><input className="model-lag-input" type="number" min="0" step="any" placeholder="auto" aria-label={`Yesterday's use of ${item.name}`} value={history[item.name]?.previous_day_qty ?? ''} onChange={(event) => updateHistory(item.name, 'previous_day_qty', event.target.value)} /></td>
-              <td><input className="model-lag-input" type="number" min="0" step="any" placeholder="auto" aria-label={`7-day average use of ${item.name}`} value={history[item.name]?.avg_7day_qty ?? ''} onChange={(event) => updateHistory(item.name, 'avg_7day_qty', event.target.value)} /></td>
-              <td>
-                {predicted === undefined ? <span className="muted">—</span> : <div className="model-result">
-                  <div className="bar-line"><div className="bar predicted" style={{ width: `${maxQuantity > 0 ? (predicted / maxQuantity) * 100 : 0}%` }} /></div>
-                  <StatusBadge tone="green">{predicted.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(item.unit)}</StatusBadge>
-                </div>}
-              </td>
-            </tr>;
-          })}
-        </tbody>
-      </table>
-    </div>
+    <table className="fc-table">
+      <thead><tr><th>Ingredient</th><th>Yesterday's use</th><th>7-day average</th><th>Predicted consumption</th></tr></thead>
+      <tbody>
+        {options.ingredients.map((item) => {
+          const predicted = forecastByIngredient[item.name];
+          return <tr key={item.name}>
+            <td className="fc-t-name"><strong>{item.name}</strong><span>{unitLabel(item.unit)}</span></td>
+            <td><span className="fc-t-label">Yesterday's use</span><input className="fc-lag" type="number" min="0" step="any" placeholder="auto" aria-label={`Yesterday's use of ${item.name}`} value={history[item.name]?.previous_day_qty ?? ''} onChange={(event) => updateHistory(item.name, 'previous_day_qty', event.target.value)} /></td>
+            <td><span className="fc-t-label">7-day average</span><input className="fc-lag" type="number" min="0" step="any" placeholder="auto" aria-label={`7-day average use of ${item.name}`} value={history[item.name]?.avg_7day_qty ?? ''} onChange={(event) => updateHistory(item.name, 'avg_7day_qty', event.target.value)} /></td>
+            <td className="fc-t-result">
+              {predicted === undefined ? <span className="fc-dash">—</span> : <div className="fc-result">
+                <span className="fc-result-bar" aria-hidden="true"><i style={{ width: `${maxQuantity > 0 ? (predicted / maxQuantity) * 100 : 0}%` }} /></span>
+                <span className="fc-pill">{predicted.toLocaleString('en-LK', { maximumFractionDigits: 2 })} {unitLabel(item.unit)}</span>
+              </div>}
+            </td>
+          </tr>;
+        })}
+      </tbody>
+    </table>
 
-    <div className="chart-footnote">Leave the recent-use fields as “auto” and the model fills typical values; entering real figures improves accuracy. {options.metrics?.warning}</div>
-  </Panel>;
+    <p className="fc-foot">Leave the recent-use fields as “auto” and the model fills typical values; entering real figures improves accuracy. {options.metrics?.warning}</p>
+  </section>;
 }
