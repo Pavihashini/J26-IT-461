@@ -1,11 +1,15 @@
+import BrandMark from './components/BrandMark.jsx';
 import React, { useEffect, useState } from 'react';
-import { Bell, ChefHat, Leaf, LayoutDashboard, Loader2, LogOut, ShieldAlert, ShoppingBag, Sprout } from 'lucide-react';
+import { Bell, ChefHat, Leaf, LayoutDashboard, Loader2, LogOut, ShieldAlert, ShoppingBag } from 'lucide-react';
 import DemandForecastPage from './pages/DemandForecastPage.jsx';
 import InventoryRiskPage from './pages/InventoryRiskPage.jsx';
 import SurplusBiddingPage from './pages/SurplusBiddingPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
+import GuestPage from './pages/GuestPage.jsx';
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
+import HomePage from './pages/HomePage.jsx';
 import WelcomeBanner from './components/WelcomeBanner.jsx';
-import { initialDishes, initialWasteRecords, isoDaysFromNow } from './data/mockData.js';
+import { initialDishes, isoDaysFromNow } from './data/mockData.js';
 import { fetchCurrentUser, fetchHealth, getStoredToken, setSessionToken } from './services/api.js';
 
 const navigation = [
@@ -26,7 +30,6 @@ function Dashboard({ user, onLogout }) {
     const multiplier = day === 0 || day === 6 ? 1.12 : day === 5 ? 1.06 : day === 1 ? 0.94 : 1;
     return Object.fromEntries(initialDishes.map((dish) => [dish.id, Math.ceil(dish.predicted * multiplier * (1 + dish.safetyPercent / 100))]));
   });
-  const [wasteRecords, setWasteRecords] = useState(initialWasteRecords);
   const activeSection = allowedNavigation.find((item) => item.id === activeTab) || allowedNavigation[0];
 
   useEffect(() => {
@@ -51,9 +54,10 @@ function Dashboard({ user, onLogout }) {
     disconnected: 'Backend disconnected',
   }[backendStatus];
 
-  return <div className="app-shell">
+  const inventoryView = user.role === 'admin' && activeTab === 'inventory';
+  return <div className={`app-shell${inventoryView ? ' iv-shell' : ''}`}>
     <aside className="sidebar">
-      <div className="brand-lockup"><div className="brand-mark"><Sprout size={22} strokeWidth={2} /></div><div><strong>Root &amp; Reuse</strong><span>Restaurant intelligence</span></div></div>
+      <div className="brand-lockup"><BrandMark /><div><strong>SmartPlate</strong><span>Restaurant intelligence</span></div></div>
       <div className="workspace-switch"><span className="workspace-logo">GR</span><div><small>WORKSPACE</small><strong>Green Room Bistro</strong></div><span className="workspace-chevron">⌄</span></div>
       <div className="nav-label">RESEARCH COMPONENTS</div>
       <nav className="main-navigation" aria-label="Main components">
@@ -76,15 +80,15 @@ function Dashboard({ user, onLogout }) {
       </header>
 
       <div className="content-area">
-        <WelcomeBanner user={user} section={activeSection} />
+        {!inventoryView && <WelcomeBanner user={user} section={activeSection} />}
 
         {user.role === 'admin' && <>
           <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} /></div>
-          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage wasteRecords={wasteRecords} setWasteRecords={setWasteRecords} selectedDate={selectedDate} /></div>
+          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} /></div>
         </>}
         {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}
       </div>
-      <footer className="app-footer"><span>Root &amp; Reuse · Research prototype</span><span><i /> Frontend simulation only</span><span>J26 · IT · 461</span></footer>
+      <footer className="app-footer"><span>SmartPlate · Research prototype</span><span><i /> Frontend simulation only</span><span>J26 · IT · 461</span></footer>
     </main>
   </div>;
 }
@@ -94,6 +98,20 @@ const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((pa
 export default function App() {
   const [session, setSession] = useState({ status: getStoredToken() ? 'checking' : 'signed-out', user: null });
   const [notice, setNotice] = useState('');
+  const [view, setView] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('reset_token')) return 'reset-password';
+    return params.get('view') === 'guest' ? 'guest' : 'home';
+  });
+  const navigate = (next) => {
+    setNotice('');
+    setView(next);
+    const url = new URL(window.location.href);
+    if (next === 'guest') url.searchParams.set('view', 'guest');
+    else url.searchParams.delete('view');
+    window.history.replaceState(null, '', url);
+    window.scrollTo(0, 0);
+  };
 
   useEffect(() => {
     const token = getStoredToken();
@@ -116,6 +134,7 @@ export default function App() {
   const signOut = (message = '') => {
     setSessionToken(null);
     setNotice(message);
+    setView(message ? 'user-login' : 'home');
     setSession({ status: 'signed-out', user: null });
   };
 
@@ -125,14 +144,19 @@ export default function App() {
     return () => window.removeEventListener('auth:expired', handleExpired);
   }, []);
 
+  if (view === 'reset-password') return <ResetPasswordPage onComplete={() => { setSessionToken(null); setSession({ status: 'signed-out', user: null }); navigate('user-login'); }} />;
+
   if (session.status === 'checking') {
     return <div className="auth-shell"><div className="model-loading"><Loader2 size={18} className="spin" /> Loading…</div></div>;
   }
 
   if (session.status === 'signed-out') {
-    return <AuthPage notice={notice} onAuthenticated={({ access_token: token, user }) => {
-      setSessionToken(token);
+    if (view === 'home') return <HomePage onNavigate={navigate} />;
+    if (view === 'guest') return <GuestPage onNavigate={navigate} />;
+    return <AuthPage key={view} initialMode={view === 'user-register' ? 'register' : 'login'} variant={view === 'admin-login' ? 'admin' : 'user'} notice={notice} onNavigate={navigate} onAuthenticated={({ access_token: token, user, remember_me = false }) => {
+      setSessionToken(token, remember_me);
       setNotice('');
+      setView('home');
       setSession({ status: 'signed-in', user });
     }} />;
   }

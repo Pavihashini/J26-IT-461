@@ -47,7 +47,6 @@ INGREDIENT_UNITS = {
     "Coconut oil": "litre",
     "Egg": "piece",
     "Fresh milk": "litre",
-    "Lime": "piece",
 }
 
 FEATURE_COLUMNS = [

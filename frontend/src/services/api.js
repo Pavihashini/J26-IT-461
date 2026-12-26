@@ -28,19 +28,24 @@ export async function fetchHealth() {
 }
 
 const TOKEN_KEY = 'rr_access_token';
+let rememberSession = false;
 
 export function getStoredToken() {
   try {
-    return window.localStorage.getItem(TOKEN_KEY);
+    const persistent = window.localStorage.getItem(TOKEN_KEY);
+    rememberSession = Boolean(persistent);
+    return persistent || window.sessionStorage.getItem(TOKEN_KEY);
   } catch {
     return null;
   }
 }
 
-export function storeToken(token) {
+export function storeToken(token, remember = rememberSession) {
   try {
-    if (token) window.localStorage.setItem(TOKEN_KEY, token);
-    else window.localStorage.removeItem(TOKEN_KEY);
+    window.localStorage.removeItem(TOKEN_KEY);
+    window.sessionStorage.removeItem(TOKEN_KEY);
+    rememberSession = Boolean(token && remember);
+    if (token) (rememberSession ? window.localStorage : window.sessionStorage).setItem(TOKEN_KEY, token);
   } catch {
     // storage may be blocked; the session then lasts until reload
   }
@@ -76,6 +81,8 @@ async function requestJson(path, options = {}) {
     throw new Error(typeof detail === 'string' && detail ? detail : `The backend returned HTTP ${response.status}.`);
   }
 
+  if (response.status === 204) return null;
+
   try {
     return await response.json();
   } catch {
@@ -83,8 +90,37 @@ async function requestJson(path, options = {}) {
   }
 }
 
+const sendJson = (path, method, body) => requestJson(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+
+// Component 02: inventory, waste risk and cost & savings (admin only).
+export const fetchInventory = () => requestJson('/api/inventory/items');
+export const createInventoryItem = (payload) => sendJson('/api/inventory/items', 'POST', payload);
+export const updateInventoryItem = (id, payload) => sendJson(`/api/inventory/items/${id}`, 'PATCH', payload);
+export const removeInventoryItem = (id) => requestJson(`/api/inventory/items/${id}`, { method: 'DELETE' });
+export const addInventoryDelivery = (id, payload) => sendJson(`/api/inventory/items/${id}/deliveries`, 'POST', payload);
+export const correctInventoryBatch = (id, payload) => sendJson(`/api/inventory/batches/${id}`, 'PATCH', payload);
+export const recordInventoryWaste = (payload) => sendJson('/api/inventory/waste', 'POST', payload);
+export const correctWasteRecord = (id, payload) => sendJson(`/api/inventory/waste/${id}`, 'PATCH', payload);
+export const fetchInventoryDishes = () => requestJson('/api/inventory/dishes');
+export const cookInventoryDish = (id, payload) => sendJson(`/api/inventory/dishes/${id}/cook`, 'POST', payload);
+export const fetchCostSavings = (period) => requestJson(`/api/inventory/reports/cost-savings?period=${encodeURIComponent(period)}`);
+
 export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
+}
+
+export function fetchCustomerSuggestion({ restaurant_name, forecast_date, weather, is_holiday }) {
+  const params = new URLSearchParams({ restaurant_name, forecast_date, is_holiday: String(Boolean(is_holiday)) });
+  if (weather) params.set('weather', weather);
+  return requestJson(`/api/forecast/customers?${params}`);
+}
+
+export function fetchConsumptionForecast(payload) {
+  return requestJson('/api/forecast/consumption', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
 }
 
 export function fetchStockPlan(payload) {
@@ -95,9 +131,9 @@ export function fetchStockPlan(payload) {
   });
 }
 
-export function setSessionToken(token) {
+export function setSessionToken(token, remember = rememberSession) {
   memoryToken = token;
-  storeToken(token);
+  storeToken(token, remember);
 }
 
 export function loginUser(email, password) {
@@ -108,11 +144,11 @@ export function loginUser(email, password) {
   });
 }
 
-export function registerUser(fullName, email, password) {
+export function registerUser(fullName, email, password, profile = {}) {
   return requestJson('/api/auth/register', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ full_name: fullName, email, password }),
+    body: JSON.stringify({ ...profile, full_name: fullName, email, password }),
   });
 }
 
@@ -120,10 +156,7 @@ export function fetchCurrentUser() {
   return requestJson('/api/auth/me');
 }
 
-export function fetchConsumptionForecast(payload) {
-  return requestJson('/api/forecast/consumption', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
-  });
-}
+export const fetchAuthCapabilities = () => requestJson('/api/auth/capabilities');
+export const signInWithGoogle = (credential) => requestJson('/api/auth/google', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ credential }) });
+export const requestPasswordReset = (email) => requestJson('/api/auth/forgot-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email }) });
+export const resetPassword = (token, password) => requestJson('/api/auth/reset-password', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, password }) });

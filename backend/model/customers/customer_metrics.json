@@ -1,0 +1,80 @@
+{
+  "model": "Ridge Regression",
+  "target": "estimated_customers",
+  "rows": 5475,
+  "restaurants": 15,
+  "first_date": "2025-10-20",
+  "last_date": "2026-10-19",
+  "windows": {
+    "A": {
+      "train_until": "2026-08-15",
+      "test_from": "2026-08-16",
+      "test_to": "2026-10-19",
+      "train_rows": 4500,
+      "test_rows": 975,
+      "test_days": 65,
+      "ridge": {
+        "mae": 11.27,
+        "mape_percent": 8.23,
+        "r2": 0.958
+      },
+      "random_forest": {
+        "mae": 12.84,
+        "mape_percent": 9.59,
+        "r2": 0.944
+      },
+      "baseline": {
+        "mae": 14.03,
+        "mape_percent": 10.67,
+        "r2": 0.929
+      }
+    },
+    "B": {
+      "train_until": "2026-06-11",
+      "test_from": "2026-06-12",
+      "test_to": "2026-08-15",
+      "train_rows": 3525,
+      "test_rows": 975,
+      "test_days": 65,
+      "ridge": {
+        "mae": 10.83,
+        "mape_percent": 8.15,
+        "r2": 0.958
+      },
+      "random_forest": {
+        "mae": 12.69,
+        "mape_percent": 9.65,
+        "r2": 0.94
+      },
+      "baseline": {
+        "mae": 18.83,
+        "mape_percent": 14.91,
+        "r2": 0.885
+      }
+    },
+    "C": {
+      "train_until": "2026-04-07",
+      "test_from": "2026-04-08",
+      "test_to": "2026-06-11",
+      "train_rows": 2550,
+      "test_rows": 975,
+      "test_days": 65,
+      "ridge": {
+        "mae": 11.65,
+        "mape_percent": 8.36,
+        "r2": 0.959
+      },
+      "random_forest": {
+        "mae": 14.85,
+        "mape_percent": 11.3,
+        "r2": 0.937
+      },
+      "baseline": {
+        "mae": 16.74,
+        "mape_percent": 12.88,
+        "r2": 0.922
+      }
+    }
+  },
+  "warning": "Simulated data; results do not prove real-world accuracy."
+}

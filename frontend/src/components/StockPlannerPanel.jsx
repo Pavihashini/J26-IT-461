@@ -1,126 +1,524 @@
-import React, { useEffect, useState } from 'react';
-import { Loader2 } from 'lucide-react';
-import { fetchForecastOptions, fetchStockPlan } from '../services/api.js';
-import { formatDate } from '../utils.js';
-import { EmptyState, Notice, Panel, StatusBadge } from './Shared.jsx';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { ChevronDown, Download, Info, Loader2, Printer, Search } from 'lucide-react';
+import { isoDaysFromNow } from '../data/mockData.js';
+import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
+import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
+import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText } from '../data/shoppingList.js';
+import { MARKET_PRICES } from '../data/marketPrices.js';
 
-const unitLabel = (unit) => (unit === 'loaf_450g' ? 'loaf (450 g)' : unit);
-const quantity = (value) => Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 
-export default function StockPlannerPanel({ selectedDate }) {
+// Friendly names and units are for the screen only; the API always gets the original ingredient names.
+const buyText = (name, amount, unit) => `${friendlyName(name)} ${quantity(amount)} ${unitWord(unit, amount)}`.trim();
+const MAX_CUSTOMERS = 100000;
+const BUY_STEP = 8;
+const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
+const ASK_DELAY = 300;
+const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
+const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
+const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+const itemStockText = (item) => `${stockNumber(item.stock)} ${item.unit === 'unit' ? 'pcs' : item.unit}`;
+
+const dateText = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
+function planDateLine(iso) {
+  const when = iso === isoDaysFromNow(0) ? 'today, ' : iso === isoDaysFromNow(1) ? 'tomorrow, ' : '';
+  return `Plan for ${when}${dateText(iso)}.`;
+}
+
+function Note({ tone = 'info', children }) {
+  return <div className={`iv-callout is-${tone}`}><Info size={16} aria-hidden="true" /><span>{children}</span></div>;
+}
+
+// All planner state lives here (the page owns it) so the hero, the ingredient list and the card agree and nothing is lost when switching tabs.
+// inventory = { items, error }: the inventory items the page already loaded. They are only read, never changed.
+export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {}) {
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState('');
+  const [optionsLoading, setOptionsLoading] = useState(false);
   const [restaurant, setRestaurant] = useState('');
   const [isHoliday, setIsHoliday] = useState(false);
-  const [stock, setStock] = useState({});
-  const [plan, setPlan] = useState(null);
+  const [customers, setCustomers] = useState('');
+  const [customerMode, setCustomerMode] = useState('auto');
+  const [suggestion, setSuggestion] = useState({ status: 'idle' });
+  const [weather, setWeather] = useState('');
+  const [view, setView] = useState('cook');
+  const [showAllBuy, setShowAllBuy] = useState(false);
+  const [typed, setTyped] = useState({}); // amounts the user typed; '' means the user emptied the field (counts as 0)
+  const [query, setQuery] = useState('');
+  const [result, setResult] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
+  const started = useRef(false);
+  const running = useRef(false);
+  const mounted = useRef(true);
+  const modeRef = useRef('auto');
+  modeRef.current = customerMode;
+  useEffect(() => { mounted.current = true; return () => { mounted.current = false; }; }, []);
 
-  useEffect(() => {
-    let isCurrent = true;
+  const loadOptions = useCallback(() => {
+    setOptionsError('');
+    setOptionsLoading(true);
     fetchForecastOptions()
       .then((data) => {
-        if (!isCurrent) return;
+        if (!mounted.current) return;
         setOptions(data);
         setRestaurant((current) => current || data.restaurants[0] || '');
+        setWeather((current) => current || (data.weather?.includes('Sunny') ? 'Sunny' : data.weather?.[0] || ''));
       })
-      .catch((reason) => {
-        if (isCurrent) setOptionsError(reason.message);
-      });
-    return () => {
-      isCurrent = false;
-    };
+      .catch((reason) => { if (mounted.current) setOptionsError(reason.message); })
+      .finally(() => { if (mounted.current) setOptionsLoading(false); });
   }, []);
 
-  const runPlan = async () => {
+  // The options are loaded once, the first time the tab is opened.
+  useEffect(() => {
+    if (enabled && !started.current) {
+      started.current = true;
+      loadOptions();
+    }
+  }, [enabled, loadOptions]);
+
+  // Usable stock from the inventory for the planned day (not expired, not expiring before that day).
+  const inventoryItems = inventory.items ?? null;
+  const fromStock = useMemo(() => (options && inventoryItems ? plannerStock(options.ingredients, inventoryItems, ISO_DATE.test(selectedDate || '') ? selectedDate : '') : null), [options, inventoryItems, selectedDate]);
+  const stockError = !inventoryItems && Boolean(inventory.error);
+  const stock = useMemo(() => {
+    const amounts = {};
+    if (fromStock) Object.entries(fromStock.amounts).forEach(([name, info]) => { amounts[name] = String(info.amount); });
+    return { ...amounts, ...typed };
+  }, [fromStock, typed]);
+  // Stock that expires soon (read only). Amounts the user typed limit it, because the stock that expires first is used first.
+  const expiring = useMemo(() => {
+    if (!options || !inventoryItems || !ISO_DATE.test(selectedDate || '')) return {};
+    const own = {};
+    Object.entries(typed).forEach(([name, value]) => { own[name] = Number(value) || 0; });
+    return expiringStock(options.ingredients, inventoryItems, selectedDate, own);
+  }, [options, inventoryItems, selectedDate, typed]);
+  // Price per planner unit: your last purchase price, else the guide price. Saved with the plan so the costs match it.
+  const prices = useMemo(() => (options ? purchasePrices(options.ingredients, inventoryItems ?? [], MARKET_PRICES) : {}), [options, inventoryItems]);
+  const stockPayload = useMemo(() => {
+    const payload = {};
+    Object.entries(stock).forEach(([name, value]) => {
+      if (value !== '' && Number(value) > 0) payload[name] = Number(value);
+    });
+    return payload;
+  }, [stock]);
+  const customersOk = /^\d+$/.test(customers.trim()) && Number(customers) <= MAX_CUSTOMERS;
+  const validDate = ISO_DATE.test(selectedDate || '');
+  const waiting = customerMode === 'auto' && suggestion.status === 'loading';
+  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting;
+
+  // Asks the customer model for the chosen restaurant, date, weather and holiday. Late answers from older choices are ignored.
+  useEffect(() => {
+    if (!enabled || !options || !restaurant || !validDate) return undefined;
+    let stale = false;
+    setSuggestion({ status: 'loading' });
+    const timer = setTimeout(() => {
+      fetchCustomerSuggestion({ restaurant_name: restaurant, forecast_date: selectedDate, weather, is_holiday: isHoliday })
+        .then((data) => {
+          if (stale || !mounted.current) return;
+          setSuggestion({ status: 'ready', value: data.customers, errorPercent: data.average_error_percent, date: selectedDate });
+          if (modeRef.current === 'auto') setCustomers(String(data.customers));
+        })
+        .catch(() => {
+          if (stale || !mounted.current) return;
+          setSuggestion({ status: 'error' });
+          if (modeRef.current === 'auto') setCustomers('');
+        });
+    }, ASK_DELAY);
+    return () => { stale = true; clearTimeout(timer); };
+  }, [enabled, options, restaurant, selectedDate, weather, isHoliday, validDate]);
+  const keyOf = (payloadStock, name, holiday, people, sky, soon) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
+  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring));
+  const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
+
+  const update = async () => {
+    if (running.current || !canRun) return false;
+    running.current = true;
     setLoading(true);
     setError('');
-    const stockPayload = {};
-    Object.entries(stock).forEach(([name, value]) => {
-      if (value !== '' && Number(value) > 0) stockPayload[name] = Number(value);
-    });
-
+    const key = currentKey;
+    const used = { expiring, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
-      setPlan(await fetchStockPlan({
-        restaurant_name: restaurant,
-        forecast_date: selectedDate,
-        is_holiday: isHoliday,
-        stock: stockPayload,
-      }));
+      const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, stock: stockPayload };
+      if (weather) body.weather = weather;
+      const plan = await fetchStockPlan(body);
+      if (mounted.current) setResult({ dishes: plan.dishes, purchases: plan.purchases || [], date: selectedDate, key, ...used });
+      return true;
     } catch (reason) {
-      setError(reason.message);
+      if (mounted.current) setError(reason.message);
+      return false;
     } finally {
-      setLoading(false);
+      running.current = false;
+      if (mounted.current) setLoading(false);
     }
   };
 
-  const title = 'Remaining stock · menu options & purchase list';
-  const subtitle = `Enter what is left in the kitchen to see what you can cook and what to buy for ${formatDate(selectedDate)}.`;
+  const typeCustomers = (value) => { setCustomerMode('own'); setCustomers(value); };
+  const usePrediction = () => { if (suggestion.status === 'ready') { setCustomerMode('auto'); setCustomers(String(suggestion.value)); } };
+  const setDate = (value) => { if (setSelectedDate && ISO_DATE.test(value) && value >= isoDaysFromNow(0)) setSelectedDate(value); };
+  const setAmount = (name, value) => setTyped((previous) => ({ ...previous, [name]: value }));
+  const useMyStock = () => setTyped({});
+  const clearAll = () => setTyped(Object.fromEntries((options?.ingredients ?? []).map((item) => [item.name, ''])));
+  const hasTyped = Object.keys(typed).length > 0;
+  const hasAmounts = Object.values(stock).some((value) => value !== '');
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
+}
 
-  if (optionsError) {
-    return <Panel title={title} subtitle={subtitle}><Notice tone="warning">The planning service is unavailable: {optionsError}</Notice></Panel>;
-  }
-
-  if (!options) {
-    return <Panel title={title} subtitle={subtitle}><div className="model-loading"><Loader2 size={16} className="spin" /> Loading ingredients…</div></Panel>;
-  }
-
-  const unitByIngredient = Object.fromEntries(options.ingredients.map((item) => [item.name, item.unit]));
-  const cookable = plan?.dishes.filter((dish) => dish.max_portions > 0) || [];
-  const blocked = plan?.dishes.filter((dish) => dish.max_portions === 0) || [];
-
-  return <Panel title={title} subtitle={subtitle}>
-    <div className="model-form">
-      <label><span>Restaurant</span>
-        <select value={restaurant} onChange={(event) => setRestaurant(event.target.value)}>
-          {options.restaurants.map((name) => <option key={name} value={name}>{name}</option>)}
-        </select>
+/* ------------------------------------------------------------------ hero */
+export function PlanHero({ planner, onUpdate }) {
+  const { options, optionsError, optionsLoading, result } = planner;
+  const dishCount = result ? result.dishes.filter((dish) => dish.max_portions > 0).length : 0;
+  return <div className="iv-planhero">
+    {result ? <div className="iv-planhero-main">
+      <p className="iv-plan-big">{dishCount} {dishCount === 1 ? 'dish' : 'dishes'}</p>
+      <div className="iv-planhero-text"><h1>fit what you have left</h1><p>{planDateLine(result.date)}</p></div>
+    </div> : <div className="iv-planhero-main is-start">
+      <div className="iv-planhero-text"><h1 className="iv-plan-title">What can you cook?</h1><p>Type what is left in the kitchen, then update the plan.</p></div>
+    </div>}
+    {options && <div className="iv-plan-controls">
+      <label className="iv-plan-select">
+        <span>Restaurant</span>
+        <select value={planner.restaurant} onChange={(event) => planner.setRestaurant(event.target.value)}>{options.restaurants.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+        <ChevronDown size={20} aria-hidden="true" />
       </label>
-      <label className="model-check"><input type="checkbox" checked={isHoliday} onChange={(event) => setIsHoliday(event.target.checked)} /><span>Holiday / festival</span></label>
-      <button type="button" className="button-primary" onClick={runPlan} disabled={loading || !restaurant}>
-        {loading ? <><Loader2 size={15} className="spin" /> Calculating…</> : 'Calculate'}
-      </button>
+      <label className="iv-plan-holiday"><input type="checkbox" checked={planner.isHoliday} onChange={(event) => planner.setIsHoliday(event.target.checked)} /><span>Holiday or festival</span></label>
+      <button type="button" className="iv-btn is-yellow iv-plan-go" onClick={onUpdate} disabled={planner.loading || !planner.canRun}>{planner.loading ? 'Updating…' : 'Update plan'}</button>
+    </div>}
+    {!options && optionsLoading && !optionsError && <p className="iv-plan-wait" role="status"><Loader2 size={16} className="spin" aria-hidden="true" /> Loading ingredients…</p>}
+  </div>;
+}
+
+/* ---------------------------------------------------- expected customers note */
+function CustomersNote({ planner }) {
+  const { customers, customersOk, customerMode, suggestion } = planner;
+  const auto = customerMode === 'auto';
+  const failText = 'Could not predict. Type how many customers you expect.';
+  const invalidText = `Enter a whole number from 0 to ${MAX_CUSTOMERS}.`;
+  const ready = suggestion.status === 'ready';
+  const use = !auto && ready && <button type="button" className="iv-link iv-day-use" onClick={planner.usePrediction}>Use prediction</button>;
+  let body;
+  if (!customersOk && customers.trim() !== '') body = <span className="iv-day-err" role="alert">{invalidText}</span>;
+  else if (auto && suggestion.status === 'loading') body = <span className="iv-day-hint" role="status">Predicting…</span>;
+  else if (suggestion.status === 'error') body = <span className={customersOk ? 'iv-day-hint' : 'iv-day-err'}>{failText}</span>;
+  else if (!customersOk) body = <span className="iv-day-err" role="alert">{invalidText}{ready && !auto ? ` Model says ${suggestion.value}.` : ''}</span>;
+  else if (auto && ready) body = <span className="iv-day-hint">Predicted by the model for {dateText(suggestion.date)}.</span>;
+  else if (!auto && ready) body = <span className="iv-day-hint">Your number. Model says {suggestion.value}.</span>;
+  else if (!auto) body = <span className="iv-day-hint">Your number.</span>;
+  return <p id="iv-plan-customers-note" className="iv-day-note" aria-live="polite">{body}{use && <> {use}</>}</p>;
+}
+
+/* ------------------------------------------------------------------ card */
+const nextDay = (iso) => { const day = new Date(`${iso}T00:00:00Z`); day.setUTCDate(day.getUTCDate() + 1); return day.toISOString().slice(0, 10); };
+// The planned day and the day after are red, later days are dark yellow.
+const expiryTone = (iso, planned) => (iso === planned || iso === nextDay(planned) ? 'is-red' : 'is-amber');
+
+function Expires({ iso, planned }) {
+  return <b className={`iv-exp ${expiryTone(iso, planned)}`}>{shortDate(iso)}</b>;
+}
+
+function CanRow({ dish, top, soon, planned }) {
+  const shown = soon ? soon.slice(0, 2) : [];
+  return <li className="iv-can-row">
+    <div className="iv-can-name">
+      <strong>{dish.dish}</strong>
+      {shown.map((entry) => <small key={entry.ingredient} className="iv-can-soon">{friendlyName(entry.ingredient)} expires <Expires iso={entry.expiry} planned={planned} />, uses up to {stockText(entry.amount, entry.unit)}</small>)}
+      {soon && soon.length > 2 && <small className="iv-can-soon">and {soon.length - 2} more</small>}
+    </div>
+    <span className="iv-can-bar" aria-hidden="true"><i style={{ width: `${top > 0 ? Math.max(4, (dish.max_portions / top) * 100) : 0}%` }} /></span>
+    <span className="iv-can-num">{dish.max_portions}<span className="iv-sr"> portions</span></span>
+  </li>;
+}
+
+function CookView({ planner }) {
+  const { result } = planner;
+  const expiring = result.expiring || {};
+  const { first, rest } = dishesByExpiry(result.dishes, expiring);
+  const cookableCount = first.length + rest.length;
+  const blocked = blockedByExpiry(result.dishes, expiring);
+  const left = unusedExpiring(result.dishes, expiring);
+  const top = [...first.map((entry) => entry.dish), ...rest].reduce((max, dish) => Math.max(max, dish.max_portions), 0);
+  const unitByIngredient = Object.fromEntries(planner.options.ingredients.map((item) => [item.name, item.unit]));
+  const planned = result.date;
+  return <>
+    {first.length > 0 ? <>
+      <h2 className="iv-plan-h">Cook these first</h2>
+      <p className="iv-plan-sub">They use stock that expires soon.</p>
+      <ul className="iv-can-list">{first.map((entry) => <CanRow key={entry.dish.dish} dish={entry.dish} top={top} soon={entry.soon} planned={planned} />)}</ul>
+      {rest.length > 0 && <>
+        <h2 className="iv-plan-h iv-plan-h2">You can also cook</h2>
+        <p className="iv-plan-sub">Most portions first.</p>
+        <ul className="iv-can-list">{rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}</ul>
+      </>}
+      <p className="iv-can-share">Dishes share the same stock, so you may not be able to cook all of them.</p>
+    </> : <>
+      <h2 className="iv-plan-h">You can cook</h2>
+      <p className="iv-plan-sub">Most portions first.</p>
+      {cookableCount === 0 ? <p className="iv-plan-none">Your stock is not enough for one portion of any dish.</p> : <ul className="iv-can-list">
+        {rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}
+      </ul>}
+    </>}
+    {blocked.length > 0 && <section className="iv-buy">
+      <h3>Buy to add these</h3>
+      <p>Amounts cover 10 portions of each dish.</p>
+      <ul>{blocked.map(({ dish, soon }) => <li key={dish.dish}>
+        <strong>{dish.dish}</strong>
+        <span>{dish.to_buy.map((item) => buyText(item.ingredient, item.quantity, unitByIngredient[item.ingredient])).join(', ')}</span>
+        {soon.length > 0 && <span className="iv-buy-soon">Uses {soon.slice(0, 2).map((entry, index) => <React.Fragment key={entry.ingredient}>{index > 0 && '; '}{friendlyName(entry.ingredient)}, expires <Expires iso={entry.expiry} planned={planned} /></React.Fragment>)}{soon.length > 2 ? ` and ${soon.length - 2} more` : ''}</span>}
+      </li>)}</ul>
+    </section>}
+    {left.length > 0 && <section className="iv-also">
+      <h3>Also expiring soon</h3>
+      <ul>{left.slice(0, 5).map((entry) => <li key={entry.ingredient}>{friendlyName(entry.ingredient)} {stockText(entry.amount, entry.unit)}, expires <Expires iso={entry.soonest} planned={planned} /></li>)}</ul>
+      {left.length > 5 && <p>and {left.length - 5} more</p>}
+      <p className="iv-also-note">No dish here uses it yet.</p>
+    </section>}
+  </>;
+}
+
+// The hidden block that is printed. It is only shown while this list is being printed (see the print rules in the CSS).
+function PrintList({ list, printedRef }) {
+  return createPortal(<div className="iv-print-host" aria-hidden="true">
+    <h1>SmartPlate shopping list</h1>
+    <p className="iv-pr-restaurant">{list.restaurant}</p>
+    <p className="iv-pr-date">For {longDate(list.date)}</p>
+    <p className="iv-pr-used">Plan used: {list.summary}.</p>
+    <table>
+      <thead><tr><th className="iv-pr-box" /><th>Item</th><th className="iv-pr-num">Buy</th><th className="iv-pr-num">Price per unit</th><th className="iv-pr-num">Cost</th></tr></thead>
+      <tbody>
+        {list.rows.map((row) => <tr key={row.ingredient}>
+          <td className="iv-pr-box"><span className="iv-pr-square" /></td>
+          <td>{row.name}</td>
+          <td className="iv-pr-num">{quantity(row.amount)} {row.unitText}</td>
+          <td className="iv-pr-num">{row.price === null ? '–' : `${unitPrice(row.price)} per ${perUnit(row.unit)}`}</td>
+          <td className="iv-pr-num">{row.cost === null ? 'No price' : rupees(row.cost)}</td>
+        </tr>)}
+        <tr className="iv-pr-total"><td colSpan={4}>Total, about</td><td className="iv-pr-num">{list.priced > 0 ? rupees(list.total) : 'No price'}</td></tr>
+      </tbody>
+    </table>
+    {list.unpriced > 0 && <p className="iv-pr-note">{unpricedText(list.unpriced)}</p>}
+    <p className="iv-pr-foot">Amounts are predicted by a model tested on simulated data. Prices are your last prices or guide prices from October 2026. Check before you buy.</p>
+    <p className="iv-pr-foot">Printed on <span ref={printedRef} /></p>
+  </div>, document.body);
+}
+
+// What the trained model expects the kitchen to need, minus what is in stock. Everything comes from the saved plan.
+function BuyView({ planner }) {
+  const { result, options, showAllBuy, toggleAllBuy, changed } = planner;
+  // One list for the screen, the print and the file. It always has every item.
+  const list = useMemo(() => shoppingList(result), [result]);
+  const { rows } = list;
+  const shown = showAllBuy ? rows : rows.slice(0, BUY_STEP);
+  const allShown = rows.length <= BUY_STEP || showAllBuy;
+  const parts = [list.own > 0 && `${rupees(list.own)} from your own prices`, list.guide > 0 && `${rupees(list.guide)} from guide prices`].filter(Boolean).join(', ');
+  const when = result.date === isoDaysFromNow(0) ? 'today' : result.date === isoDaysFromNow(1) ? 'tomorrow' : dateText(result.date);
+  const customerPercent = result.customerError !== null && Number.isFinite(Number(result.customerError)) ? Math.round(Number(result.customerError)) : null;
+  const r2 = Number(options.metrics?.R2);
+  const score = options.metrics?.R2 !== undefined && options.metrics?.R2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
+  const printedRef = useRef(null);
+  const [downloaded, setDownloaded] = useState(false);
+  useEffect(() => { setDownloaded(false); }, [result]);
+  useEffect(() => {
+    if (!downloaded) return undefined;
+    const timer = setTimeout(() => setDownloaded(false), 6000);
+    return () => clearTimeout(timer);
+  }, [downloaded]);
+  // The print rules only apply while the html element has this class. It is removed afterwards, also when printing is cancelled.
+  useEffect(() => () => document.documentElement.classList.remove('is-printing-list'), []);
+
+  const printList = () => {
+    if (changed || rows.length === 0) return;
+    if (printedRef.current) printedRef.current.textContent = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+    const page = document.documentElement;
+    const finish = () => { page.classList.remove('is-printing-list'); window.removeEventListener('afterprint', finish); };
+    page.classList.add('is-printing-list');
+    window.addEventListener('afterprint', finish);
+    window.print();
+  };
+  const downloadList = () => {
+    if (changed || rows.length === 0) return;
+    const url = URL.createObjectURL(csvBlob(shoppingCsv(list)));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = csvFileName(list);
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setDownloaded(true);
+  };
+  return <>
+    <div className="iv-ml-head">
+      <h2 className="iv-plan-h">Buy for {when}</h2>
+      <span className="iv-pill is-low">Random Forest model</span>
+    </div>
+    <p className="iv-plan-sub">Predicted for {result.restaurant}: {list.summary}.</p>
+    {rows.length > 0 && <div className="iv-ml-total">
+      <div className="iv-ml-total-main"><strong>Total to spend</strong>{list.priced > 0 ? <b>about {rupees(list.total)}</b> : <b className="iv-ml-none">No prices</b>}</div>
+      {parts && <p>{parts}.</p>}
+      {list.unpriced > 0 && <p>{unpricedText(list.unpriced)}</p>}
+    </div>}
+    {rows.length > 0 && <div className="iv-list-actions">
+      <div className="iv-list-buttons">
+        <button type="button" className="iv-btn is-outline" onClick={printList} disabled={changed}><Printer size={18} aria-hidden="true" />Print list</button>
+        <button type="button" className="iv-btn is-outline" onClick={downloadList} disabled={changed}><Download size={18} aria-hidden="true" />Download</button>
+      </div>
+      {changed && <p className="iv-list-hint">Update the plan first.</p>}
+      <p className="iv-list-done" role="status">{downloaded ? 'Shopping list downloaded.' : ''}</p>
+    </div>}
+    {rows.length > 0 && <PrintList list={list} printedRef={printedRef} />}
+    {rows.length === 0 ? <p className="iv-plan-none">You have enough of everything the model expects you to need.</p> : <ul className="iv-ml-list">
+      {shown.map((item) => {
+        const unit = (amount) => unitWord(item.unit, amount);
+        const need = item.inStock + item.amount;
+        return <li key={item.ingredient}>
+          <div>
+            <strong>{item.name}</strong>
+            <span>Need about {quantity(need)} {unit(need)}, have {item.inStock > 0 ? `${quantity(item.inStock)} ${unit(item.inStock)}` : 'none'}</span>
+            {item.price !== null && <span className="iv-ml-price">{unitPrice(item.price)} per {perUnit(item.unit)}, {priceSource[item.source]}</span>}
+          </div>
+          <div className="iv-ml-right">
+            <b>Buy {quantity(item.amount)} {item.unitText}</b>
+            {item.cost !== null ? <b className="iv-ml-cost">{rupees(item.cost)}</b> : <b className="iv-ml-cost is-none">No price</b>}
+          </div>
+        </li>;
+      })}
+      {allShown && list.priced > 0 && <li className="iv-ml-sum"><div><strong>Total</strong></div><div className="iv-ml-right"><b className="iv-ml-cost">{rupees(list.total)}</b></div></li>}
+    </ul>}
+    {rows.length > BUY_STEP && <button type="button" className="iv-btn is-outline iv-risk-more" aria-expanded={showAllBuy} onClick={toggleAllBuy}>{showAllBuy ? 'See fewer' : `See all ${rows.length}`}</button>}
+    <div className="iv-sure">
+      <strong>How sure is this?</strong>
+      <p>The model was tested on simulated data{score}. Real results can be different.</p>
+      <p>Costs use your last purchase price when there is one, and guide prices from October 2026 for the rest. Ask your supplier for the real price.</p>
+      {result.autoCustomers && <p>The customer number comes from a Ridge Regression model.{customerPercent !== null ? ` On test days it was wrong by about ${customerPercent}% on average, using simulated data.` : ' It was tested on simulated data.'}</p>}
+    </div>
+  </>;
+}
+
+function PlanCard({ planner, inline }) {
+  const { result, error, changed, view, setView } = planner;
+  return <div id={inline ? 'iv-plan-card' : undefined} className={`iv-card${inline ? ' is-inline' : ''}`} aria-live="polite">
+    {error && <div className="iv-plan-alert"><Note tone="error">{error}</Note></div>}
+    {changed && <div className="iv-plan-alert"><Note tone="warning">You changed something. Update the plan to refresh this.</Note></div>}
+    {!result ? <div className="iv-plan-empty">
+      <h2>Your plan will show here</h2>
+      <p>Type the amounts left in the kitchen, then press “Update plan” to see what you can cook and what to buy.</p>
+    </div> : <>
+      <div className="iv-plan-switch" role="group" aria-label="Plan view">
+        <button type="button" className={`iv-filter${view === 'cook' ? ' is-active' : ''}`} aria-pressed={view === 'cook'} onClick={() => setView('cook')}>What to cook</button>
+        <button type="button" className={`iv-filter${view === 'buy' ? ' is-active' : ''}`} aria-pressed={view === 'buy'} onClick={() => setView('buy')}>What to buy <b>{result.purchases.length}</b></button>
+      </div>
+      {view === 'buy' ? <BuyView planner={planner} /> : <CookView planner={planner} />}
+    </>}
+  </div>;
+}
+
+/* ------------------------------------------------------------ the tab body */
+export default function StockPlannerPanel({ planner, active, isWide, onUpdate }) {
+  const { options, optionsError, optionsLoading, query, stock, typed, fromStock, stockError } = planner;
+  const [showDetails, setShowDetails] = useState(false);
+
+  const rows = useMemo(() => (options ? options.ingredients.map((item) => ({ ...item, label: friendlyName(item.name) })).sort((a, b) => a.label.localeCompare(b.label)) : []), [options]);
+  const needle = query.trim().toLowerCase();
+  const shown = needle ? rows.filter((row) => row.label.toLowerCase().includes(needle) || row.name.toLowerCase().includes(needle)) : rows;
+
+  const onKeyDown = (event) => {
+    if (event.key === '-' || event.key === 'e' || event.key === 'E') event.preventDefault();
+    if (event.key === 'Enter') { event.preventDefault(); onUpdate(); }
+  };
+  const onCustomersKey = (event) => {
+    if (['-', '+', 'e', 'E', '.', ','].includes(event.key)) event.preventDefault();
+    if (event.key === 'Enter') { event.preventDefault(); onUpdate(); }
+  };
+  const onAmount = (name) => (event) => {
+    const value = event.target.value;
+    planner.setAmount(name, value.startsWith('-') ? value.replace(/^-+/, '') : value);
+  };
+
+  return <>
+    <div className="iv-content is-risk" role="tabpanel" id="iv-panel-plan" aria-labelledby="iv-tab-plan" hidden={!active}>
+      {optionsError && <div className="iv-plan-fail">
+        <Note tone="warning">The planning service is unavailable: {optionsError}</Note>
+        <button type="button" className="iv-btn is-outline" onClick={planner.loadOptions} disabled={optionsLoading}>Try again</button>
+      </div>}
+      {!optionsError && !options && <p className="iv-plan-wait is-dark" role="status"><Loader2 size={16} className="spin" aria-hidden="true" /> Loading ingredients…</p>}
+      {options && <>
+        <section className="iv-plan-day" aria-labelledby="iv-day-h">
+          <h2 id="iv-day-h">About the day</h2>
+          <p>The model uses this to predict what you will need.</p>
+          <div className="iv-day-fields">
+            <div className="iv-day-field">
+              <label htmlFor="iv-plan-date">Date</label>
+              <input id="iv-plan-date" type="date" min={isoDaysFromNow(0)} value={planner.date} onChange={(event) => planner.setDate(event.target.value)} />
+            </div>
+            <div className="iv-day-field">
+              <label htmlFor="iv-plan-customers">Expected customers</label>
+              <input id="iv-plan-customers" type="number" inputMode="numeric" min="0" max={MAX_CUSTOMERS} step="1" value={planner.customers} onChange={(event) => planner.setCustomers(event.target.value)} onKeyDown={onCustomersKey} aria-invalid={!planner.customersOk && planner.customers.trim() !== ''} aria-describedby="iv-plan-customers-note" />
+              <CustomersNote planner={planner} />
+            </div>
+            {options.weather?.length > 0 && <div className="iv-day-field">
+              <label htmlFor="iv-plan-weather">Weather</label>
+              <span className="iv-day-select">
+                <select id="iv-plan-weather" value={planner.weather} onChange={(event) => planner.setWeather(event.target.value)}>{options.weather.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+                <ChevronDown size={18} aria-hidden="true" />
+              </span>
+            </div>}
+          </div>
+        </section>
+
+        <div className="iv-plan-head">
+          <div><h2>What's left in the kitchen?</h2><p>{stockError ? 'Type the amounts, then update the plan.' : 'Filled from your inventory. You can change any amount.'}</p></div>
+          <div className="iv-tools">
+            <span className="iv-plan-links">
+              {planner.hasTyped && <button type="button" className="iv-link" onClick={planner.useMyStock}>Use my stock</button>}
+              {planner.hasAmounts && <button type="button" className="iv-link" onClick={planner.clearAll}>Clear all</button>}
+            </span>
+            <label className="iv-search"><Search size={17} aria-hidden="true" /><input type="search" value={query} onChange={(event) => planner.setQuery(event.target.value)} placeholder="Find ingredient" aria-label="Find ingredient" /></label>
+          </div>
+        </div>
+
+        {stockError && <p className="iv-plan-stocknote" role="alert">Could not read your stock. Type the amounts.</p>}
+
+        {shown.length === 0 ? <div className="iv-empty"><p>No ingredient matches “{query.trim()}”.</p><button type="button" className="iv-btn is-outline" onClick={() => planner.setQuery('')}>Clear</button></div> : <ul className="iv-plan-grid">
+          {shown.map((row, index) => {
+            const value = stock[row.name] ?? '';
+            const filled = value !== '' && Number(value) > 0;
+            const id = `iv-plan-${index}-${row.name.replace(/[^a-z0-9]+/gi, '-')}`;
+            const info = fromStock?.amounts[row.name];
+            const own = row.name in typed;
+            const differs = Boolean(info) && own && Number(value || 0) !== info.amount;
+            const left = info ? [info.early > 0 && `${stockText(info.early, row.unit)} expires before this day`, info.expired > 0 && `${stockText(info.expired, row.unit)} expired`].filter(Boolean) : [];
+            const lines = info ? [differs ? `Stock: ${stockText(info.amount, row.unit)}` : left.length === 0 && 'From stock', ...left].filter(Boolean) : [];
+            return <li key={row.name} className={`iv-plan-row${filled ? ' has-value' : ''}`}>
+              <div className="iv-plan-name">
+                <label htmlFor={id}>{row.label}</label>
+                {lines.length > 0 && <small id={`${id}-from`} className="iv-plan-from">{lines.join(' · ')}</small>}
+              </div>
+              <span className="iv-unit-field">
+                <input id={id} type="number" inputMode="decimal" min="0" step="any" placeholder="0" value={value} onChange={onAmount(row.name)} onKeyDown={onKeyDown} aria-describedby={lines.length > 0 ? `${id}-from` : undefined} />
+                <span aria-hidden="true">{fieldUnit(row.unit)}</span>
+              </span>
+            </li>;
+          })}
+        </ul>}
+
+        {fromStock && options.ingredients.length > 0 && <div className="iv-plan-summary">
+          <p>{fromStock.matchedCount} of {options.ingredients.length} ingredients come from your inventory. <button type="button" className="iv-link" aria-expanded={showDetails} aria-controls="iv-plan-unused" onClick={() => setShowDetails((open) => !open)}>{showDetails ? 'Hide details' : 'Show details'}</button></p>
+          {showDetails && <div id="iv-plan-unused" className="iv-plan-unused">
+            {fromStock.unmatched.length === 0 ? <p>Every item in your inventory is used here.</p> : <>
+              <p>Not used here:</p>
+              <ul>{fromStock.unmatched.map((item) => <li key={item.id ?? item.name}><span>{item.name}</span><b>{itemStockText(item)}</b></li>)}</ul>
+              <p>To use an item here, give it the same name as in this list with Edit item.</p>
+            </>}
+          </div>}
+        </div>}
+
+        {!isWide && <button type="button" className="iv-btn is-yellow iv-plan-wide-btn" onClick={onUpdate} disabled={planner.loading || !planner.canRun}>{planner.loading ? 'Updating…' : 'Update plan'}</button>}
+        {!isWide && <PlanCard planner={planner} inline />}
+
+        <p className="iv-plan-foot">What to cook uses recipe amounts per portion. What to buy uses the trained model.</p>
+      </>}
     </div>
 
-    {error && <Notice tone="warning">{error}</Notice>}
-
-    <div className="planner-grid">
-      <div className="table-wrap">
-        <table>
-          <thead><tr><th>Ingredient</th><th>Stock left</th></tr></thead>
-          <tbody>
-            {options.ingredients.map((item) => <tr key={item.name}>
-              <td><div className="table-primary">{item.name}</div></td>
-              <td>
-                <input className="model-lag-input" type="number" min="0" step="any" placeholder="0" aria-label={`Stock left of ${item.name}`} value={stock[item.name] ?? ''} onChange={(event) => setStock((previous) => ({ ...previous, [item.name]: event.target.value }))} />
-                <span className="muted"> {unitLabel(item.unit)}</span>
-              </td>
-            </tr>)}
-          </tbody>
-        </table>
-      </div>
-
-      <div className="planner-results">
-        {!plan ? <EmptyState title="No plan yet" description="Enter your remaining stock and press Calculate." /> : <>
-          <section>
-            <h3>Dishes you can make</h3>
-            {cookable.length === 0 ? <p className="muted">Remaining stock is not enough for a full portion of any dish. See the suggestions below.</p> : cookable.map((dish) => <div className="dish-option" key={dish.dish}>
-              <strong>{dish.dish}</strong><StatusBadge tone="green">up to {dish.max_portions} portions</StatusBadge>
-            </div>)}
-          </section>
-          {blocked.length > 0 && <section>
-            <h3>{cookable.length === 0 ? 'Suggested stock to buy' : 'Buy more to add these dishes'}</h3>
-            <p className="muted">Easiest dishes first — quantities cover 10 portions.</p>
-            {blocked.map((dish) => <div className="dish-option" key={dish.dish}>
-              <div><strong>{dish.dish}</strong><small>Buy: {dish.to_buy.map((item) => `${item.ingredient} ${quantity(item.quantity)} ${unitLabel(unitByIngredient[item.ingredient])}`).join(' · ')}</small></div>
-              <StatusBadge tone="orange">{dish.to_buy.length} item{dish.to_buy.length === 1 ? '' : 's'}</StatusBadge>
-            </div>)}
-          </section>}
-        </>}
-      </div>
-    </div>
-
-    <div className="chart-footnote">Purchase amounts compare stock with the trained model’s expected use for the selected day ({options.metrics?.warning || 'simulated training data'}). Dish recipes use planning assumptions per portion.</div>
-  </Panel>;
+    {isWide && options && <aside className="iv-card-col" hidden={!active} aria-label="Plan result"><PlanCard planner={planner} /></aside>}
+  </>;
 }

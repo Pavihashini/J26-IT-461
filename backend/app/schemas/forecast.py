@@ -69,11 +69,17 @@ class DishPurchase(BaseModel):
     quantity: float
 
 
+class DishUse(BaseModel):
+    ingredient: str
+    quantity_per_portion: float
+
+
 class DishAvailability(BaseModel):
     dish: str
     max_portions: int
     missing: list[str]
     to_buy: list[DishPurchase]
+    uses: list[DishUse] = []
 
 
 class StockPlanResponse(BaseModel):
@@ -81,3 +87,11 @@ class StockPlanResponse(BaseModel):
     forecast_date: date
     purchases: list[PurchaseItem]
     dishes: list[DishAvailability]
+
+
+class CustomerSuggestion(BaseModel):
+    customers: int
+    day_of_week: str
+    model: str
+    average_error_percent: float | None = None
+    warning: str
