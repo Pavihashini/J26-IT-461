@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Cloud, CloudRain, Info, Loader2, LogOut, Minus, Plus, Sun, X } from 'lucide-react';
+import { ChevronDown, Cloud, CloudRain, Info, Loader2, LogOut, Minus, Plus, Sun } from 'lucide-react';
 import { initialDishes, ingredientCatalog, todayISO } from '../data/mockData.js';
 import { menuCategories } from '../data/restaurantMenu.js';
 import { fetchCustomerSuggestion, fetchForecastOptions } from '../services/api.js';
 import IngredientForecastPanel from '../components/IngredientForecastPanel.jsx';
+import Dialog from '../components/FcDialog.jsx';
 import { Plate } from './HomePage.jsx';
 import './DemandForecastPage.css';
 
@@ -86,53 +87,6 @@ function WeatherIcon({ name }) {
   const lower = String(name).toLowerCase();
   const Icon = lower.includes('rain') ? CloudRain : lower.includes('sun') ? Sun : Cloud;
   return <Icon size={18} aria-hidden="true" />;
-}
-
-/* ------------------------------------------------------------------ dialog */
-const FOCUSABLE = 'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-// Small screens open the dish card in a dialog: closes with the X or Escape, keeps focus inside and gives it back afterwards.
-function Dialog({ ariaLabel, onClose, children }) {
-  const ref = useRef(null);
-  const opener = useRef(document.activeElement);
-  const closeRef = useRef(onClose);
-  closeRef.current = onClose;
-
-  useEffect(() => {
-    const node = ref.current;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = 'hidden';
-    if (!node.contains(document.activeElement)) (node.querySelector(FOCUSABLE) || node).focus();
-    const onKeyDown = (event) => {
-      if (event.key === 'Escape') {
-        event.preventDefault();
-        closeRef.current();
-        return;
-      }
-      if (event.key !== 'Tab') return;
-      const focusable = [...node.querySelectorAll(FOCUSABLE)].filter((element) => element.getClientRects().length > 0);
-      if (focusable.length === 0) { event.preventDefault(); node.focus(); return; }
-      const first = focusable[0];
-      const last = focusable[focusable.length - 1];
-      if (!node.contains(document.activeElement)) { event.preventDefault(); first.focus(); }
-      else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
-    };
-    document.addEventListener('keydown', onKeyDown);
-    return () => {
-      document.removeEventListener('keydown', onKeyDown);
-      document.body.style.overflow = previousOverflow;
-      const target = opener.current;
-      if (target && document.contains(target) && typeof target.focus === 'function') target.focus();
-    };
-  }, []);
-
-  return <div className="fc-backdrop">
-    <div ref={ref} className="fc-dialog" role="dialog" aria-modal="true" aria-label={ariaLabel} tabIndex={-1}>
-      <div className="fc-dialog-head"><button type="button" className="fc-x" onClick={onClose} aria-label="Close"><X size={18} aria-hidden="true" /></button></div>
-      {children}
-    </div>
-  </div>;
 }
 
 /* ------------------------------------------------------- shared stepper */
@@ -573,6 +527,8 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
   const firstDay = inStrip || !validDate ? stripStart : selectedDate;
   const days = useMemo(() => Array.from({ length: STRIP_DAYS }, (_, index) => { const date = addDays(firstDay, index); return { date, total: expectedTotal(date) }; }), [firstDay]);
 
+  const weekDates = useMemo(() => days.map((day) => day.date), [days]);
+
   const changeDate = (value) => { if (ISO_DATE.test(value) && value >= todayISO()) setSelectedDate(value); };
 
   const goTo = (id, { focus = false } = {}) => {
@@ -689,7 +645,7 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
     {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} rows={rows} weekday={weekday} factor={factor} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
     {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} rows={rows} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
     <div className="fc-content is-wide" role="tabpanel" id="fc-panel-daily" aria-labelledby="fc-tab-daily" hidden={tab !== 'daily'}>
-      <IngredientForecastPanel selectedDate={selectedDate} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} />
+      <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} />
     </div>
 
     <div className="fc-notice-wrap"><div className="fc-notice"><Info size={16} aria-hidden="true" /><span>{NOTICE}</span></div></div>

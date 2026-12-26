@@ -104,6 +104,9 @@ The backend exposes several API routes for forecasting and planning:
 - `POST /api/forecast/consumption`  
   Predicts ingredient consumption for a selected restaurant and date.
 
+- `GET /api/forecast/typical-use?restaurant_name=...`  
+  Returns the typical daily use (ingredient, unit, `typical_daily_qty`) of the 32 ingredients at one restaurant. Admin only.
+
 - `POST /api/forecast/stock-plan`  
   Calculates the ingredient stock required and shows how much should be purchased to meet expected demand.
 
@@ -118,6 +121,8 @@ The backend uses a machine learning-based consumption model to estimate ingredie
 - holiday and day-of-week conditions,
 - ingredient names and quantities,
 - historical consumption inputs such as previous-day and 7-day averages.
+
+When "yesterday's use" or the "7-day average" is empty, `build_features` fills it with the typical daily use of that restaurant and ingredient from `backend/model/consumption/typical_use.csv` (15 restaurants x 32 ingredients), so a large restaurant is not forecast like a small one. A number typed by the user always wins, also 0. The table is the average daily use from the model's training period (before 16 August 2026), based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. If the models are retrained on real records, rebuild this table from the same records.
 
 The `menu_planner.py` logic then converts predicted ingredient demand into dish-level stock planning by calculating:
 

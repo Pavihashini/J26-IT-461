@@ -17,6 +17,8 @@ from app.schemas.forecast import (
     PurchaseItem,
     StockPlanRequest,
     StockPlanResponse,
+    TypicalUseItem,
+    TypicalUseResponse,
 )
 from app.services import menu_planner
 
@@ -45,6 +47,26 @@ def forecast_options() -> ForecastOptions:
         ingredients=[IngredientOption(name=name, unit=model.unit_for(name)) for name in model.ingredient_names()],
         metrics=metrics,
     )
+
+
+@router.get("/typical-use", response_model=TypicalUseResponse)
+def typical_use(restaurant_name: str) -> TypicalUseResponse:
+    """Typical daily use of each ingredient at one restaurant (average of the training period).
+
+    Estimated from the model's training data, not recorded sales. These amounts fill empty
+    "yesterday" and "7-day average" fields when a forecast is made.
+    """
+    if restaurant_name not in model.RESTAURANT_DISTRICTS:
+        raise HTTPException(status_code=422, detail="Unknown restaurant.")
+    _load_model()
+    if not model.typical_use_table():
+        raise HTTPException(status_code=503, detail="Typical use amounts are not available.")
+    items = [
+        TypicalUseItem(ingredient=name, unit=model.unit_for(name), typical_daily_qty=value)
+        for name in model.ingredient_names()
+        if (value := model.typical_use(restaurant_name, name)) is not None
+    ]
+    return TypicalUseResponse(restaurant_name=restaurant_name, items=items)
 
 
 @router.post("/consumption", response_model=ConsumptionForecastResponse)

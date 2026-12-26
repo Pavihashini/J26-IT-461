@@ -95,3 +95,14 @@ class CustomerSuggestion(BaseModel):
     model: str
     average_error_percent: float | None = None
     warning: str
+
+
+class TypicalUseItem(BaseModel):
+    ingredient: str
+    unit: str
+    typical_daily_qty: float
+
+
+class TypicalUseResponse(BaseModel):
+    restaurant_name: str
+    items: list[TypicalUseItem]
