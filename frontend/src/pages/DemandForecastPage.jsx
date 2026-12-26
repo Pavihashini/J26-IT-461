@@ -135,6 +135,27 @@ function Dialog({ ariaLabel, onClose, children }) {
   </div>;
 }
 
+/* ------------------------------------------------------- shared stepper */
+// Minus, number field and plus for the portions of one dish: whole numbers 0 to 999, and the field may be empty while typing.
+function PrepareStepper({ id, value, onSet, name, fill = false }) {
+  const [text, setText] = useState(null); // what the user typed; null shows the real number
+  useEffect(() => { setText(null); }, [value]);
+  const set = (next) => { setText(null); onSet(clampPortions(next)); };
+  const onType = (event) => {
+    const raw = event.target.value;
+    if (raw === '') { setText(''); return; }
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed)) return;
+    set(parsed);
+  };
+  const forName = name ? `, ${name}` : '';
+  return <div className={`fc-stepper${fill ? ' is-fill' : ''}`}>
+    <button type="button" className="fc-step" onClick={() => set(value - 1)} disabled={value <= 0} aria-label={`One portion fewer${forName}`}><Minus size={18} aria-hidden="true" /></button>
+    <input id={id} type="number" inputMode="numeric" min="0" max="999" step="1" value={text ?? String(value)} onChange={onType} onBlur={() => setText(null)} />
+    <button type="button" className="fc-step" onClick={() => set(value + 1)} disabled={value >= 999} aria-label={`One portion more${forName}`}><Plus size={18} aria-hidden="true" /></button>
+  </div>;
+}
+
 /* ------------------------------------------------------------------ dishes */
 function DishTile({ row, selected, maxExpected, onChoose }) {
   const { dish, expected, prepare, below } = row;
@@ -169,18 +190,9 @@ function WhyBars({ row, weekday, factor }) {
 
 function DishCard({ row, maxExpected, weekday, factor, busiest, setPrepare, resetPrepare }) {
   const { dish, expected, prepare, suggested, below } = row;
-  const [text, setText] = useState(null); // text typed in the field; null shows the real number
   const colour = below ? '#c43a2c' : '#f2b632';
   const lines = ingredientLines(dish, prepare);
   const spare = prepare - expected;
-  const onType = (event) => {
-    const raw = event.target.value;
-    if (raw === '') { setText(''); return; }
-    const parsed = Number(raw);
-    if (!Number.isFinite(parsed)) return;
-    setText(null);
-    setPrepare(dish.id, clampPortions(parsed));
-  };
 
   return <div className="fc-card-body">
     <div className="fc-card-top">
@@ -196,13 +208,9 @@ function DishCard({ row, maxExpected, weekday, factor, busiest, setPrepare, rese
         <label htmlFor="fc-prepare">Prepare</label>
         <p className="fc-prepare-sub">{expected} expected, {below ? <b className="fc-below">{-spare} below forecast</b> : `${spare} spare`}</p>
       </div>
-      <div className="fc-stepper">
-        <button type="button" className="fc-step" onClick={() => { setText(null); setPrepare(dish.id, clampPortions(prepare - 1)); }} disabled={prepare <= 0} aria-label="One portion fewer"><Minus size={18} aria-hidden="true" /></button>
-        <input id="fc-prepare" type="number" inputMode="numeric" min="0" max="999" step="1" value={text ?? String(prepare)} onChange={onType} onBlur={() => setText(null)} />
-        <button type="button" className="fc-step" onClick={() => { setText(null); setPrepare(dish.id, clampPortions(prepare + 1)); }} disabled={prepare >= 999} aria-label="One portion more"><Plus size={18} aria-hidden="true" /></button>
-      </div>
+      <PrepareStepper id="fc-prepare" value={prepare} onSet={(next) => setPrepare(dish.id, next)} />
     </div>
-    {prepare !== suggested && <button type="button" className="fc-link fc-suggest" onClick={() => { setText(null); resetPrepare(dish.id); }}>Use suggested {suggested}</button>}
+    {prepare !== suggested && <button type="button" className="fc-link fc-suggest" onClick={() => resetPrepare(dish.id)}>Use suggested {suggested}</button>}
 
     <h3 className="fc-card-h">Why {expected} orders</h3>
     <WhyBars row={row} weekday={weekday} factor={factor} />
@@ -263,35 +271,228 @@ function PlanTab({ active, isWide, rows, weekday, factor, selectedId, onChoose, 
 }
 
 /* ---------------------------------------------------- tab: ingredients needed */
-function IngredientsTab({ active, rows, date }) {
-  const requirements = useMemo(() => {
-    const totals = new Map();
-    rows.forEach(({ dish, prepare }) => {
-      dish.recipe.forEach((line) => {
-        const key = `${line.ingredientId}|${line.unit}`;
-        const entry = totals.get(key) || { key, ingredientId: line.ingredientId, unit: line.unit, amount: 0, dishes: [] };
-        entry.amount += prepare * line.amount;
-        if (prepare > 0 && !entry.dishes.includes(dish.name)) entry.dishes.push(dish.name);
-        totals.set(key, entry);
-      });
+// Kitchen basics stay out of the picture at first so it is not too full. They are listed under "More ingredients" and can be added one at a time.
+const KITCHEN_BASICS = ['oil', 'spices', 'soy-sauce', 'onions', 'carrots', 'pickles', 'condiments', 'hot-dog-buns', 'sausages'];
+const FIRST_INGREDIENT = 'chicken';
+const CHANGE_FIRST = 5;
+const FLOW = { width: 1000, height: 760, pitchLeft: 72, pitchRight: 40, gapLeft: 16, gapRight: 8, minBar: 6, minBand: 1.5 };
+
+// Every dish with each ingredient of its recipe added up once.
+const DISH_LINES = new Map(initialDishes.map((dish) => {
+  const merged = new Map();
+  dish.recipe.forEach((line) => {
+    const entry = merged.get(line.ingredientId) || { id: line.ingredientId, unit: line.unit, perPortion: 0 };
+    entry.perPortion += line.amount;
+    merged.set(line.ingredientId, entry);
+  });
+  return [dish.id, [...merged.values()]];
+}));
+
+// kg and L with a few decimals; a small amount that is not 0 gets more decimals so it never shows as 0. Counted items have no unit.
+function quantityText(value, unit, digits) {
+  if (unit === 'units') return count(Math.round(value));
+  const round = (places) => Math.round(value * 10 ** places) / 10 ** places;
+  let places = digits;
+  while (value > 0 && round(places) === 0 && places < 6) places += 1;
+  return `${round(places).toLocaleString('en-LK', { maximumFractionDigits: places })} ${unit}`;
+}
+
+// All ingredients of the plan with amount, portions and the portions each category uses. The order follows the suggested numbers, so it does not jump while a number is edited.
+function collectIngredients(rows) {
+  const found = new Map();
+  rows.forEach((row) => {
+    DISH_LINES.get(row.dish.id).forEach((line) => {
+      let item = found.get(line.id);
+      if (!item) {
+        item = { id: line.id, name: ingredientById[line.id]?.name || line.id, unit: line.unit, amount: 0, portions: 0, planned: 0, dishCount: 0, byCategory: {}, users: [] };
+        found.set(line.id, item);
+      }
+      item.amount += line.perPortion * row.prepare;
+      item.portions += row.prepare;
+      item.planned += row.suggested;
+      if (row.prepare > 0) item.dishCount += 1;
+      item.byCategory[row.dish.category] = (item.byCategory[row.dish.category] || 0) + row.prepare;
+      item.users.push({ row, perPortion: line.perPortion });
     });
-    return [...totals.values()]
-      .map((entry) => ({ ...entry, name: ingredientById[entry.ingredientId]?.name || entry.ingredientId, amount: entry.unit === 'units' ? Math.round(entry.amount) : Number(entry.amount.toFixed(2)) }))
-      .sort((a, b) => a.name.localeCompare(b.name));
-  }, [rows]);
-  const portions = rows.reduce((sum, row) => sum + row.prepare, 0);
+  });
+  return [...found.values()].sort((a, b) => b.planned - a.planned || a.name.localeCompare(b.name));
+}
+
+// One entry for each menu category: its dishes, the portions to prepare and the photo of its busiest dish (rows are sorted by expected orders).
+function collectCategories(rows) {
+  return menuCategories.map((name) => {
+    const dishes = rows.filter((row) => row.dish.category === name);
+    return { name, dishCount: dishes.length, total: dishes.reduce((sum, row) => sum + row.prepare, 0), photo: dishes[0]?.dish.image };
+  });
+}
+
+// Pixels per portion, the same for every band. Found so the right-hand column fills the picture height for the suggested numbers.
+function bandScale(items) {
+  const planned = items.map((item) => item.planned);
+  const height = (scale) => planned.reduce((sum, value) => sum + Math.max(value * scale + FLOW.gapRight, FLOW.pitchRight), 0);
+  if (height(0) >= FLOW.height) return 0.1;
+  let low = 0;
+  let high = 5;
+  for (let step = 0; step < 30; step += 1) {
+    const middle = (low + high) / 2;
+    if (height(middle) > FLOW.height) high = middle; else low = middle;
+  }
+  return low;
+}
+
+const sumOf = (list) => list.reduce((total, value) => total + value, 0);
+const place = (value) => Math.round(value * 100) / 100;
+
+// Where every bar, label slot and band goes. Slots are at least pitchLeft / pitchRight apart, so labels never overlap, however small a number is.
+function layoutFlow(categories, items, scale) {
+  const thick = (portions) => (portions > 0 ? Math.max(FLOW.minBand, portions * scale) : 0);
+  const outOf = categories.map((category) => sumOf(items.map((item) => thick(item.byCategory[category.name] || 0))));
+  const inOf = items.map((item) => sumOf(categories.map((category) => thick(item.byCategory[category.name] || 0))));
+  const sizes = (sums, pitch, gap) => { const bars = sums.map((sum) => Math.max(sum, FLOW.minBar)); return { bars, slots: bars.map((bar) => Math.max(bar + gap, pitch)) }; };
+  const left = sizes(outOf, FLOW.pitchLeft, FLOW.gapLeft);
+  const right = sizes(inOf, FLOW.pitchRight, FLOW.gapRight);
+  const height = Math.max(FLOW.height, sumOf(left.slots), sumOf(right.slots));
+  const spread = ({ bars, slots }) => {
+    const extra = (height - sumOf(slots)) / slots.length;
+    let top = 0;
+    return slots.map((slot, index) => {
+      const size = slot + extra;
+      const node = { top: place(top), height: place(size), barTop: place(top + (size - bars[index]) / 2), barHeight: place(bars[index]) };
+      top += size;
+      return node;
+    });
+  };
+  const leftNodes = spread(left);
+  const rightNodes = spread(right);
+  const outCursor = leftNodes.map((node, index) => node.barTop + (node.barHeight - outOf[index]) / 2);
+  const bands = [];
+  items.forEach((item, itemIndex) => {
+    let inCursor = rightNodes[itemIndex].barTop + (rightNodes[itemIndex].barHeight - inOf[itemIndex]) / 2;
+    categories.forEach((category, categoryIndex) => {
+      const size = thick(item.byCategory[category.name] || 0);
+      if (size <= 0) return;
+      const from = outCursor[categoryIndex];
+      const middle = FLOW.width / 2;
+      bands.push({ key: `${category.name}|${item.id}`, id: item.id, d: `M0 ${place(from)} C${middle} ${place(from)} ${middle} ${place(inCursor)} ${FLOW.width} ${place(inCursor)} L${FLOW.width} ${place(inCursor + size)} C${middle} ${place(inCursor + size)} ${middle} ${place(from + size)} 0 ${place(from + size)} Z` });
+      outCursor[categoryIndex] += size;
+      inCursor += size;
+    });
+  });
+  return { height, left: leftNodes, right: rightNodes, bands };
+}
+
+const portionsLine = (item) => (item.portions > 0 ? `${count(item.portions)} ${portionWord(item.portions)}` : 'Not needed in this plan');
+
+// Soft yellow bar: the dishes that use the chosen ingredient, each with its own stepper. They change the same numbers as the Dish plan tab.
+function ChangeBar({ item, setPrepare, resetPrepare }) {
+  const [all, setAll] = useState(false);
+  const shown = all ? item.users : item.users.slice(0, CHANGE_FIRST);
+  return <section className="fc-change" aria-label={`Dishes that use ${item.name.toLowerCase()}`}>
+    <div className="fc-change-main">
+      <h3>{quantityText(item.amount, item.unit, 1)} {item.name.toLowerCase()}</h3>
+      <p>Change a dish and the amount updates.</p>
+    </div>
+    <ul className="fc-change-list">
+      {shown.map(({ row, perPortion }) => {
+        const { dish, expected, suggested, prepare, below } = row;
+        const inputId = `fc-need-prepare-${dish.id}`;
+        return <li key={dish.id}>
+          <label htmlFor={inputId}>{dish.name}</label>
+          <PrepareStepper id={inputId} value={prepare} onSet={(next) => setPrepare(dish.id, next)} name={dish.name} fill />
+          <span className="fc-change-amount">{quantityText(perPortion * prepare, item.unit, 2)}</span>
+          {below && <span className="fc-change-note"><b className="fc-below">{expected - prepare} below forecast</b></span>}
+          {prepare !== suggested && <button type="button" className="fc-link" onClick={() => resetPrepare(dish.id)}>Use suggested {suggested}</button>}
+        </li>;
+      })}
+    </ul>
+    {item.users.length > CHANGE_FIRST && !all && <div className="fc-change-more"><button type="button" className="fc-btn is-outline" onClick={() => setAll(true)}>Show all {item.users.length} dishes</button></div>}
+  </section>;
+}
+
+function IngredientsTab({ active, isWide, rows, setPrepare, resetPrepare }) {
+  const [chosen, setChosen] = useState(null);
+  const [extra, setExtra] = useState(null); // a kitchen basic added to the picture
+  const twoColumns = useMediaQuery('(min-width: 601px)');
+  const all = useMemo(() => collectIngredients(rows), [rows]);
+  const categories = useMemo(() => collectCategories(rows), [rows]);
+  const basics = useMemo(() => all.filter((item) => KITCHEN_BASICS.includes(item.id)), [all]);
+  const base = useMemo(() => all.filter((item) => !KITCHEN_BASICS.includes(item.id)), [all]);
+  const picture = useMemo(() => { const added = extra && basics.find((item) => item.id === extra); return added ? [...base, added] : base; }, [base, basics, extra]);
+  const scale = useMemo(() => bandScale(base), [base]);
+  const flow = useMemo(() => layoutFlow(categories, picture, scale), [categories, picture, scale]);
+
+  const selectedId = all.some((item) => item.id === chosen) ? chosen : (base.find((item) => item.id === FIRST_INGREDIENT) || base[0] || all[0])?.id;
+  const selected = all.find((item) => item.id === selectedId);
+  const choose = (id) => { setChosen(id); setExtra(KITCHEN_BASICS.includes(id) ? id : null); };
+
+  const notes = <div className="fc-ing-notes">
+    <p>Shared ingredients are added up once.</p>
+    <p>Dish numbers and recipe amounts are sample data. Check them against your own recipes.</p>
+  </div>;
+
+  if (!selected) return <div className="fc-content is-wide" role="tabpanel" id="fc-panel-ingredients" aria-labelledby="fc-tab-ingredients" hidden={!active}>{notes}</div>;
+
+  let body;
+  if (isWide) {
+    body = <>
+      <p className="fc-ing-hint">Wider bands mean more portions use that ingredient</p>
+      <div className="fc-flow-grid fc-flow-heads"><h2>Your menu</h2><span /><h2>What it needs</h2></div>
+      <div className="fc-flow-grid fc-flow" role="group" aria-label="Menu categories and the ingredients they need" style={{ height: `${flow.height}px` }}>
+        <ul className="fc-flow-left">
+          {categories.map((category, index) => <li key={category.name} className="fc-cat" style={{ top: `${flow.left[index].top}px`, height: `${flow.left[index].height}px` }}>
+            {category.photo && <img src={category.photo} alt="" width="60" height="60" />}
+            <span className="fc-cat-text"><strong>{category.name}</strong><span>{category.dishCount} {category.dishCount === 1 ? 'dish' : 'dishes'}</span></span>
+            <b className="fc-cat-total">{count(category.total)}</b>
+            <i className={`fc-bar${category.total === 0 ? ' is-empty' : ''}`} style={{ top: `${flow.left[index].barTop - flow.left[index].top}px`, height: `${flow.left[index].barHeight}px` }} aria-hidden="true" />
+          </li>)}
+        </ul>
+        <svg className="fc-flow-svg" viewBox={`0 0 ${FLOW.width} ${flow.height}`} preserveAspectRatio="none" width="100%" height={flow.height} aria-hidden="true" focusable="false">
+          {flow.bands.filter((band) => band.id !== selected.id).map((band) => <path key={band.key} d={band.d} className="fc-band" />)}
+          {flow.bands.filter((band) => band.id === selected.id).map((band) => <path key={band.key} d={band.d} className="fc-band is-on" />)}
+        </svg>
+        <ul className="fc-flow-right">
+          {picture.map((item, index) => <li key={item.id} className="fc-ingrow" style={{ top: `${flow.right[index].top}px`, height: `${flow.right[index].height}px` }}>
+            <i className={`fc-bar is-right${item.id === selected.id ? ' is-on' : ''}${item.portions === 0 ? ' is-empty' : ''}`} style={{ top: `${flow.right[index].barTop - flow.right[index].top}px`, height: `${flow.right[index].barHeight}px` }} aria-hidden="true" />
+            <button type="button" className={`fc-ingbtn${item.id === selected.id ? ' is-on' : ''}`} aria-pressed={item.id === selected.id} onClick={() => choose(item.id)}>
+              <span className="fc-ingbtn-text"><b>{item.name}</b> <span>{portionsLine(item)}</span></span>
+              <span className="fc-ingbtn-amount">{quantityText(item.amount, item.unit, 1)}</span>
+            </button>
+          </li>)}
+        </ul>
+      </div>
+      <ChangeBar key={selected.id} item={selected} setPrepare={setPrepare} resetPrepare={resetPrepare} />
+      <section className="fc-basics" aria-label="More ingredients">
+        <h2>More ingredients</h2>
+        <p>Choose one to add it to the picture above.</p>
+        <ul>
+          {basics.map((item) => <li key={item.id}><button type="button" className={`fc-basic${item.id === selected.id ? ' is-on' : ''}`} aria-pressed={item.id === selected.id} onClick={() => choose(item.id)}><span>{item.name}</span><b>{quantityText(item.amount, item.unit, 1)}</b></button></li>)}
+        </ul>
+      </section>
+    </>;
+  } else {
+    const columns = twoColumns ? 2 : 1;
+    const selectedIndex = all.findIndex((item) => item.id === selected.id);
+    const barAfter = Math.min(all.length - 1, selectedIndex - (selectedIndex % columns) + columns - 1);
+    body = <>
+      <h2 className="fc-sr">Ingredients needed</h2>
+      <ul className="fc-need-list">
+        {all.flatMap((item, index) => {
+          const entries = [<li key={item.id}>
+            <button type="button" className={`fc-needbtn${item.id === selected.id ? ' is-on' : ''}`} aria-pressed={item.id === selected.id} onClick={() => choose(item.id)}>
+              <span className="fc-needbtn-text"><b>{item.name}</b><span>{item.portions > 0 ? `${portionsLine(item)}, ${item.dishCount} ${item.dishCount === 1 ? 'dish' : 'dishes'}` : portionsLine(item)}</span></span>
+              <span className="fc-ingbtn-amount">{quantityText(item.amount, item.unit, 1)}</span>
+            </button>
+          </li>];
+          if (index === barAfter) entries.push(<li key="change" className="fc-need-bar"><ChangeBar key={selected.id} item={selected} setPrepare={setPrepare} resetPrepare={resetPrepare} /></li>);
+          return entries;
+        })}
+      </ul>
+    </>;
+  }
 
   return <div className="fc-content is-wide" role="tabpanel" id="fc-panel-ingredients" aria-labelledby="fc-tab-ingredients" hidden={!active}>
-    <h2 className="fc-h2">Combined ingredient quantity recommendation</h2>
-    <p className="fc-lead">Shared ingredients are consolidated once across the selected preparation plan, avoiding duplicate totals.</p>
-    <p className="fc-lead is-small">For {count(portions)} {portionWord(portions)} on {longDate(date)}. Change a prepare number on the Dish plan tab and these amounts update.</p>
-    <ul className="fc-need-grid">
-      {requirements.map((item) => <li className="fc-need" key={item.key}>
-        <span className="fc-need-name">{item.name}</span>
-        <strong>{item.amount.toLocaleString('en-LK', { maximumFractionDigits: 2 })} <small>{item.unit}</small></strong>
-        <span className="fc-need-used">{item.dishes.length === 0 ? 'Not needed in this plan' : `Used in ${item.dishes.length > 1 ? `${item.dishes.length} dishes` : item.dishes[0]}`}</span>
-      </li>)}
-    </ul>
+    {body}
+    {notes}
   </div>;
 }
 
@@ -486,7 +687,7 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
     </div>
 
     {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} rows={rows} weekday={weekday} factor={factor} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
-    {validDate && <IngredientsTab active={tab === 'ingredients'} rows={rows} date={selectedDate} />}
+    {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} rows={rows} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
     <div className="fc-content is-wide" role="tabpanel" id="fc-panel-daily" aria-labelledby="fc-tab-daily" hidden={tab !== 'daily'}>
       <IngredientForecastPanel selectedDate={selectedDate} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} />
     </div>
