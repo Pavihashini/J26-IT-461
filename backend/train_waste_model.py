@@ -167,11 +167,20 @@ def main() -> None:
     logistic = Pipeline([("scale", StandardScaler()), ("logistic", LogisticRegression(max_iter=1000))])
     logistic.fit(train[features], train[TARGET].astype(int))
 
+    try:
+        from xgboost import XGBClassifier
+    except ImportError:
+        fail("xgboost is missing. Run: pip install -r requirements-train.txt")
+    # For comparison only: the app keeps using the Random Forest, so this model is not saved.
+    boosted = XGBClassifier(n_estimators=300, max_depth=4, learning_rate=0.05, subsample=0.8, colsample_bytree=0.8, random_state=42, eval_metric="logloss")
+    boosted.fit(train[features], train[TARGET].astype(int))
+
     # name -> (validation score, test score, is the score a probability)
     methods = {
         "days_to_expiry_only": (-validation["days_to_expiry"].to_numpy(float), -test["days_to_expiry"].to_numpy(float), False),
         "rule_score_best_limit": (validation["rule_score"].to_numpy(float), test["rule_score"].to_numpy(float), False),
         "logistic_regression": (logistic.predict_proba(validation[features])[:, 1], logistic.predict_proba(test[features])[:, 1], True),
+        "xgboost": (boosted.predict_proba(validation[features])[:, 1], boosted.predict_proba(test[features])[:, 1], True),
         "random_forest": (forest.predict_proba(validation[features])[:, 1], forest.predict_proba(test[features])[:, 1], True),
     }
     limits = {name: best_limit(y_validation, validation_score) for name, (validation_score, _, _) in methods.items()}

@@ -62,7 +62,7 @@ class CustomerSuggestionTest(unittest.TestCase):
         self.assertEqual(body["customers"], 114)
         self.assertIsInstance(body["customers"], int)
         self.assertGreater(body["average_error_percent"], 0)
-        self.assertEqual(body["warning"], "Simulated data; results do not prove real-world accuracy.")
+        self.assertEqual(body["warning"], "Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Results do not prove real-world accuracy.")
 
     def test_average_error_is_window_a_from_the_saved_results(self) -> None:
         saved = json.loads(customer_model.METRICS_PATH.read_text(encoding="utf-8"))

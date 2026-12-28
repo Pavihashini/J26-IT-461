@@ -16,10 +16,13 @@ const round2 = (value) => Math.round(Number(value) * 100) / 100;
 const dateOf = (iso, options) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', options);
 export const longDate = (iso) => dateOf(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
 
-// What the saved plan used, for example "100 customers, sunny, normal day".
+// Said on the buying list and on the printed page.
+export const bufferLine = (percent) => (percent > 0 ? `Includes a ${percent}% safety buffer.` : 'No safety buffer.');
+
+// What the saved plan used, for example "100 customers, sunny, normal day, 10% safety buffer".
 export function planSummary(result) {
   const people = Number(result.customers).toLocaleString('en-LK');
-  return [`${people} ${Number(result.customers) === 1 ? 'customer' : 'customers'}`, result.weather && result.weather.toLowerCase(), result.holiday ? 'holiday or festival' : 'normal day'].filter(Boolean).join(', ');
+  return [`${people} ${Number(result.customers) === 1 ? 'customer' : 'customers'}`, result.weather && result.weather.toLowerCase(), result.holiday ? 'holiday or festival' : 'normal day', result.buffer > 0 ? `${result.buffer}% safety buffer` : 'no safety buffer'].filter(Boolean).join(', ');
 }
 
 /**
@@ -56,6 +59,7 @@ export function shoppingList(result) {
     restaurant: result.restaurant,
     date: result.date,
     summary: planSummary(result),
+    bufferLine: bufferLine(result.buffer),
   };
 }
 

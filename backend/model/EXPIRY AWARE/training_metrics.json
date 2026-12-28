@@ -8,5 +8,5 @@
   "MAE": 0.43821267539325187,
   "RMSE": 0.9596639989524315,
   "R2": 0.9736763188935744,
-  "warning": "Simulated data; results do not prove real-world accuracy."
+  "warning": "Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Results do not prove real-world accuracy."
 }

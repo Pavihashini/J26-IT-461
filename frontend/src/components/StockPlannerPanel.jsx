@@ -14,6 +14,7 @@ const MAX_CUSTOMERS = 100000;
 const BUY_STEP = 8;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ASK_DELAY = 300;
+const BUFFER_OPTIONS = [0, 5, 10, 15, 20];
 const stockNumber = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 3 });
 const stockText = (amount, unit) => `${stockNumber(amount)} ${unitWord(unit, amount)}`;
 const shortDate = (iso) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
@@ -37,6 +38,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [restaurant, setRestaurant] = useState('');
   const [isHoliday, setIsHoliday] = useState(false);
+  const [buffer, setBuffer] = useState(10);
   const [customers, setCustomers] = useState('');
   const [customerMode, setCustomerMode] = useState('auto');
   const [suggestion, setSuggestion] = useState({ status: 'idle' });
@@ -127,8 +129,8 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     }, ASK_DELAY);
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, options, restaurant, selectedDate, weather, isHoliday, validDate]);
-  const keyOf = (payloadStock, name, holiday, people, sky, soon) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
-  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring));
+  const keyOf = (payloadStock, name, holiday, people, sky, soon, extra) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, buffer: extra, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
+  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring), buffer);
   const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
 
   const update = async () => {
@@ -137,9 +139,9 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     setLoading(true);
     setError('');
     const key = currentKey;
-    const used = { expiring, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
+    const used = { buffer, expiring, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
-      const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, stock: stockPayload };
+      const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, safety_buffer_percent: buffer, stock: stockPayload };
       if (weather) body.weather = weather;
       const plan = await fetchStockPlan(body);
       if (mounted.current) setResult({ dishes: plan.dishes, purchases: plan.purchases || [], date: selectedDate, key, ...used });
@@ -161,7 +163,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const clearAll = () => setTyped(Object.fromEntries((options?.ingredients ?? []).map((item) => [item.name, ''])));
   const hasTyped = Object.keys(typed).length > 0;
   const hasAmounts = Object.values(stock).some((value) => value !== '');
-  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, buffer, setBuffer, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -205,6 +207,24 @@ function CustomersNote({ planner }) {
   else if (!auto && ready) body = <span className="iv-day-hint">Your number. Model says {suggestion.value}.</span>;
   else if (!auto) body = <span className="iv-day-hint">Your number.</span>;
   return <p id="iv-plan-customers-note" className="iv-day-note" aria-live="polite">{body}{use && <> {use}</>}</p>;
+}
+
+/* ---------------------------------------------------------- safety buffer */
+// The sentence is the saved test result of the chosen buffer; nothing is shown when those numbers are missing.
+function BufferField({ planner }) {
+  const { buffer, setBuffer, options } = planner;
+  const saved = options.metrics?.buffers?.find?.((row) => Number(row.percent) === buffer);
+  const known = Number.isFinite(saved?.short_percent) && Number.isFinite(saved?.left_over_percent);
+  return <div className="iv-day-buffer">
+    <span className="iv-day-label" id="iv-plan-buffer-label">Safety buffer</span>
+    <div className="iv-buf" role="radiogroup" aria-labelledby="iv-plan-buffer-label">
+      {BUFFER_OPTIONS.map((value) => <label key={value} className={buffer === value ? 'is-on' : undefined}>
+        <input type="radio" name="iv-plan-buffer" value={value} checked={buffer === value} onChange={() => setBuffer(value)} />
+        <span>{value}%</span>
+      </label>)}
+    </div>
+    {known && <p className="iv-day-note iv-day-hint" aria-live="polite">With a {buffer}% buffer, an ingredient ran short in about {Math.round(saved.short_percent)}% of the test cases, and about {Math.round(saved.left_over_percent)}% was left over.</p>}
+  </div>;
 }
 
 /* ------------------------------------------------------------------ card */
@@ -281,7 +301,7 @@ function PrintList({ list, printedRef }) {
     <h1>SmartPlate shopping list</h1>
     <p className="iv-pr-restaurant">{list.restaurant}</p>
     <p className="iv-pr-date">For {longDate(list.date)}</p>
-    <p className="iv-pr-used">Plan used: {list.summary}.</p>
+    <p className="iv-pr-used">Plan used: {list.summary}. {list.bufferLine}</p>
     <table>
       <thead><tr><th className="iv-pr-box" /><th>Item</th><th className="iv-pr-num">Buy</th><th className="iv-pr-num">Price per unit</th><th className="iv-pr-num">Cost</th></tr></thead>
       <tbody>
@@ -296,7 +316,7 @@ function PrintList({ list, printedRef }) {
       </tbody>
     </table>
     {list.unpriced > 0 && <p className="iv-pr-note">{unpricedText(list.unpriced)}</p>}
-    <p className="iv-pr-foot">Amounts are predicted by a model tested on simulated data. Prices are your last prices or guide prices from October 2026. Check before you buy.</p>
+    <p className="iv-pr-foot">Amounts are average use per customer times the expected customers, plus the safety buffer. Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Prices are your last prices or guide prices from October 2026. Check before you buy.</p>
     <p className="iv-pr-foot">Printed on <span ref={printedRef} /></p>
   </div>, document.body);
 }
@@ -353,6 +373,7 @@ function BuyView({ planner }) {
       <span className="iv-pill is-low">Customer-based forecast</span>
     </div>
     <p className="iv-plan-sub">Predicted for {result.restaurant}: {list.summary}.</p>
+    <p className="iv-plan-sub">{list.bufferLine}</p>
     {rows.length > 0 && <div className="iv-ml-total">
       <div className="iv-ml-total-main"><strong>Total to spend</strong>{list.priced > 0 ? <b>about {rupees(list.total)}</b> : <b className="iv-ml-none">No prices</b>}</div>
       {parts && <p>{parts}.</p>}
@@ -388,9 +409,9 @@ function BuyView({ planner }) {
     {rows.length > BUY_STEP && <button type="button" className="iv-btn is-outline iv-risk-more" aria-expanded={showAllBuy} onClick={toggleAllBuy}>{showAllBuy ? 'See fewer' : `See all ${rows.length}`}</button>}
     <div className="iv-sure">
       <strong>How sure is this?</strong>
-      <p>The model was tested on simulated data{score}. Real results can be different.</p>
+      <p>The forecast is based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. It was tested on these estimates{score}. Real results can be different.</p>
       <p>Costs use your last purchase price when there is one, and guide prices from October 2026 for the rest. Ask your supplier for the real price.</p>
-      {result.autoCustomers && <p>The customer number comes from a Ridge Regression model.{customerPercent !== null ? ` On test days it was wrong by about ${customerPercent}% on average, using simulated data.` : ' It was tested on simulated data.'}</p>}
+      {result.autoCustomers && <p>The customer number comes from a Ridge Regression model.{customerPercent !== null ? ` On test days it was wrong by about ${customerPercent}% on average, using the same estimates.` : ' It was tested on the same estimates.'}</p>}
     </div>
   </>;
 }
@@ -464,6 +485,7 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
               </span>
             </div>}
           </div>
+          <BufferField planner={planner} />
         </section>
 
         <div className="iv-plan-head">

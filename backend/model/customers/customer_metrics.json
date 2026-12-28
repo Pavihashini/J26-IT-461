@@ -76,5 +76,5 @@
       }
     }
   },
-  "warning": "Simulated data; results do not prove real-world accuracy."
+  "warning": "Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Results do not prove real-world accuracy."
 }

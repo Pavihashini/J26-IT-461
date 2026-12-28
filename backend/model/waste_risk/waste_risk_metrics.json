@@ -76,6 +76,20 @@
         "alert_wasted": 1117
       }
     },
+    "xgboost": {
+      "limit": 0.4177,
+      "average_precision": 0.8108,
+      "precision": 0.8261,
+      "recall": 0.6642,
+      "f1": 0.7363,
+      "brier": 0.0288,
+      "confusion_matrix": {
+        "no_alert_not_wasted": 19194,
+        "alert_not_wasted": 224,
+        "no_alert_wasted": 538,
+        "alert_wasted": 1064
+      }
+    },
     "random_forest": {
       "limit": 0.406,
       "average_precision": 0.7966,

@@ -83,7 +83,7 @@ function Dashboard({ user, onLogout }) {
         </>}
         {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}
       </div>
-      <footer className="app-footer"><span>SmartPlate · Research prototype</span><span><i /> Frontend simulation only</span><span>J26 · IT · 461</span></footer>
+      <footer className="app-footer"><span>SmartPlate · Research prototype</span><span><i /> Demo data, not recorded sales</span><span>J26 · IT · 461</span></footer>
     </main>
   </div>;
 }

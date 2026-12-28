@@ -104,6 +104,9 @@ def stock_plan(request: StockPlanRequest) -> StockPlanResponse:
 
     # The same calculation as /consumption, for every ingredient.
     needed = model.forecast_amounts(request.restaurant_name, request.estimated_customers, names)
+    # The safety buffer counts once, on the need, and only for the buying list.
+    buffer = 1 + request.safety_buffer_percent / 100
+    needed = {name: value * buffer for name, value in needed.items()}
 
     purchases = [
         PurchaseItem(

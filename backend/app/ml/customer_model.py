@@ -25,7 +25,7 @@ METRICS_PATH = MODEL_DIR / "customer_metrics.json"
 DATA_PATH = MODEL_DIR / "customers_daily.csv"
 
 MODEL_NAME = "Ridge Regression"
-WARNING = "Simulated data; results do not prove real-world accuracy."
+WARNING = "Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Results do not prove real-world accuracy."
 
 CATEGORY_COLUMNS = ["restaurant_name", "day_of_week", "weather"]
 NUMBER_COLUMNS = ["season_sin", "season_cos", "is_holiday"]

@@ -50,6 +50,7 @@ class StockPlanRequest(BaseModel):
     weather: str = "Sunny"
     is_holiday: bool = False
     stock: dict[str, float] = Field(default_factory=dict, description="Remaining stock per ingredient, in the units of the usage table.")
+    safety_buffer_percent: int = Field(default=0, ge=0, le=50, description="Added to each ingredient's need before the stock is taken away.")
 
 
 class PurchaseItem(BaseModel):

@@ -77,7 +77,8 @@ function useMediaQuery(query) {
   const [matches, setMatches] = useState(() => window.matchMedia(query).matches);
   useEffect(() => {
     const list = window.matchMedia(query);
-    const update = () => setMatches(list.matches);
+    // The paper is narrower than the screen: switching layout while the list is printing would print the whole page.
+    const update = () => { if (!document.documentElement.classList.contains('is-printing-list')) setMatches(list.matches); };
     update();
     list.addEventListener('change', update);
     return () => list.removeEventListener('change', update);
@@ -157,6 +158,23 @@ function FormError({ message }) {
   return message ? <p className="iv-form-error" role="alert">{message}</p> : null;
 }
 
+/* ----------------------------------------------------------- price field */
+const money = (value) => `Rs. ${Number(value).toLocaleString('en-LK', { maximumFractionDigits: 2 })}`;
+
+// The cost of one unit, with what it adds up to and a warning when it is far from the item's current cost.
+// The warning never stops saving.
+function CostField({ unit, value, onChange, quantity, tail, current = 0 }) {
+  const cost = Number(value);
+  const entered = value !== '' && Number.isFinite(cost) && cost >= 0;
+  const amount = Number(quantity);
+  const unusual = entered && current > 0 && (cost > current * 3 || cost < current / 3);
+  return <div className="iv-cost-field">
+    <label><span>Cost of 1 {unit} (LKR)</span><input type="number" min="0" step="any" value={value} onChange={onChange} placeholder="0" /></label>
+    {entered && amount > 0 && <p className="iv-cost-sum" aria-live="polite">{quantityText(amount)} {unit} x {money(cost)} = {money(amount * cost)} {tail}</p>}
+    {unusual && <p className="iv-cost-warn" role="alert">This is very different from the current cost of {money(current)} per {unit}. Is this the price of 1 {unit}?</p>}
+  </div>;
+}
+
 /* ----------------------------------------------------------------- forms */
 const emptyItemForm = { name: '', unit: 'kg', expectedUse: '', stock: '', costPerUnit: '', expiryInDays: '' };
 
@@ -173,7 +191,7 @@ function ItemForm({ initial, onSave, onClose, onRemove }) {
     if (!form.name.trim()) return setError('Enter an item name.');
     if (form.expectedUse === '' || Number(form.expectedUse) < 0) return setError('Enter the expected use for 7 days (0 or more).');
     const stock = Number(form.stock) || 0;
-    if (!isEditing && stock > 0 && (form.costPerUnit === '' || form.expiryInDays === '')) return setError('For opening stock, fill in the unit cost and days to expiry.');
+    if (!isEditing && stock > 0 && (form.costPerUnit === '' || form.expiryInDays === '')) return setError(`For opening stock, fill in the cost of 1 ${form.unit} and days to expiry.`);
     setBusy(true);
     setError('');
     try {
@@ -201,7 +219,7 @@ function ItemForm({ initial, onSave, onClose, onRemove }) {
       <label><span>Expected use / 7d</span><input type="number" min="0" step="any" value={form.expectedUse} onChange={set('expectedUse')} placeholder="0" /></label>
       {!isEditing && <>
         <label><span>Opening stock (optional)</span><input type="number" min="0" step="any" value={form.stock} onChange={set('stock')} placeholder="0" /></label>
-        <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.costPerUnit} onChange={set('costPerUnit')} placeholder="0" /></label>
+        <CostField unit={form.unit} value={form.costPerUnit} onChange={set('costPerUnit')} quantity={form.stock} tail="for this delivery" />
         <label><span>Days to expiry</span><input type="number" min="0" step="1" value={form.expiryInDays} onChange={set('expiryInDays')} placeholder="0" /></label>
       </>}
     </div>
@@ -241,7 +259,7 @@ function DeliveryForm({ item, onSave, onClose }) {
   return <form className="iv-form" onSubmit={submit} noValidate>
     <div className="iv-form-grid">
       <label><span>Quantity ({item.unit})</span><input type="number" min="0" step="any" value={form.quantity} onChange={set('quantity')} placeholder="0" autoFocus /></label>
-      <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.cost} onChange={set('cost')} placeholder="0" /></label>
+      <CostField unit={item.unit} value={form.cost} onChange={set('cost')} quantity={form.quantity} tail="for this delivery" current={item.unit_cost} />
       <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
       <label className="wide"><span>Batch reference (optional)</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} placeholder="Supplier invoice or label" /></label>
     </div>
@@ -273,7 +291,7 @@ function BatchForm({ item, batch, onSave, onClose }) {
     <div className="iv-form-grid">
       <label><span>Remaining ({item.unit})</span><input type="number" min="0" step="any" value={form.remaining} onChange={set('remaining')} autoFocus /></label>
       <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
-      <label><span>Unit cost (LKR)</span><input type="number" min="0" step="any" value={form.cost} onChange={set('cost')} /></label>
+      <CostField unit={item.unit} value={form.cost} onChange={set('cost')} quantity={form.remaining} tail="for the stock left" current={item.unit_cost} />
       <label className="wide"><span>Batch reference</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} /></label>
     </div>
     <p className="iv-hint">{batch.quantity_received} {item.unit} was received on {formatDate(batch.received_date)}. Remaining stock cannot be more than that.</p>
@@ -630,6 +648,8 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
         })}
       </ul>}
 
+      {/* The details come first, so the forms opened from them are drawn on top. */}
+      {!isWide && detailOpen && selected && <Dialog ariaLabel={`${selected.name} details`} size="detail" onClose={() => setDetailOpen(false)}><DetailPanel key={selected.id} item={selected} {...detailProps} /></Dialog>}
       {modal?.kind === 'add' && <Dialog title="Add item" onClose={closeModal}><ItemForm onClose={closeModal} onSave={saveItem} /></Dialog>}
       {modal?.kind === 'edit' && modalItem && <Dialog title={`Edit ${modalItem.name}`} onClose={closeModal}><ItemForm key={modalItem.id} initial={modalItem} onClose={closeModal} onSave={saveItem} onRemove={async () => { await change(() => removeInventoryItem(modalItem.id)); setSelectedId(null); setDetailOpen(false); closeModal(); }} /></Dialog>}
       {modal?.kind === 'delivery' && modalItem && <Dialog title={`Add delivery · ${modalItem.name}`} onClose={closeModal}><DeliveryForm key={modalItem.id} item={modalItem} onClose={closeModal} onSave={async (payload) => { await change(() => addInventoryDelivery(modalItem.id, payload)); setSelectedId(modalItem.id); closeModal(); }} /></Dialog>}
@@ -641,7 +661,6 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
         closeModal();
       }} /></Dialog>}
       {modal?.kind === 'batch' && modalItem && modalBatch && <Dialog title={`Correct batch · ${modalItem.name}`} onClose={closeModal}><BatchForm key={modalBatch.id} item={modalItem} batch={modalBatch} onClose={closeModal} onSave={async (payload) => { await change(() => correctInventoryBatch(modalBatch.id, payload)); closeModal(); }} /></Dialog>}
-      {!isWide && detailOpen && selected && <Dialog ariaLabel={`${selected.name} details`} size="detail" onClose={() => setDetailOpen(false)}><DetailPanel key={selected.id} item={selected} {...detailProps} /></Dialog>}
     </div>
 
     {isWide && <aside className="iv-card-col" hidden={!active} aria-label="Selected item">

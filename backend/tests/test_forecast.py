@@ -1,5 +1,6 @@
 import csv
 import json
+import math
 import tempfile
 import unittest
 from pathlib import Path
@@ -210,6 +211,53 @@ class PerCustomerMethodTest(AdminClientTest):
         source = (Path(model.__file__).read_text(encoding="utf-8")).lower()
         self.assertNotIn("joblib", source)
         self.assertNotIn("random_forest", source)
+
+
+class SafetyBufferTest(AdminClientTest):
+    """The buffer is added to each need once, before the stock is taken away."""
+
+    def plan(self, stock=None, **extra):
+        body = {"restaurant_name": COLOMBO, "forecast_date": "2026-12-27", "estimated_customers": 470, "stock": stock or {}, **extra}
+        return self.client.post("/api/forecast/stock-plan", json=body)
+
+    def to_buy(self, stock=None, **extra) -> dict[str, float]:
+        response = self.plan(stock, **extra)
+        self.assertEqual(response.status_code, 200, response.text)
+        return {row["ingredient"]: row["to_purchase"] for row in response.json()["purchases"]}
+
+    def test_no_buffer_gives_the_same_list_as_before(self) -> None:
+        stock = {"Chicken": 5, "Egg": 10}
+        needed = model.forecast_amounts(COLOMBO, 470)
+        expected = {name: menu_planner.purchase_quantity(value, stock.get(name, 0.0), model.unit_for(name)) for name, value in needed.items()}
+        expected = {name: value for name, value in expected.items() if value > 0}
+        self.assertEqual(self.to_buy(stock), expected)
+        self.assertEqual(self.plan(stock, safety_buffer_percent=0).json(), self.plan(stock).json())
+
+    def test_buffer_raises_the_need_before_the_stock_is_taken_away(self) -> None:
+        need = model.forecast_amounts(COLOMBO, 470)["Chicken"]
+        stock = {"Chicken": need / 2}
+        bought = self.to_buy(stock, safety_buffer_percent=10)["Chicken"]
+        self.assertEqual(bought, round(need * 1.1 - need / 2, 2))
+        self.assertNotEqual(bought, round((need - need / 2) * 1.1, 2))
+
+    def test_item_covered_without_the_buffer_appears_with_it(self) -> None:
+        stock = {"Chicken": model.forecast_amounts(COLOMBO, 470)["Chicken"] + 0.01}
+        self.assertNotIn("Chicken", self.to_buy(stock))
+        self.assertIn("Chicken", self.to_buy(stock, safety_buffer_percent=10))
+
+    def test_whole_items_are_rounded_up(self) -> None:
+        need = model.forecast_amounts(COLOMBO, 470)["Egg"]
+        bought = self.to_buy(safety_buffer_percent=10)["Egg"]
+        self.assertEqual(bought, math.ceil(need * 1.1 - 1e-9))
+        self.assertEqual(bought, int(bought))
+
+    def test_the_dish_amounts_do_not_change(self) -> None:
+        stock = {"Banana": 1, "Papaya": 1, "Lime": 0.25}
+        self.assertEqual(self.plan(stock, safety_buffer_percent=50).json()["dishes"], self.plan(stock).json()["dishes"])
+
+    def test_values_outside_0_to_50_are_refused(self) -> None:
+        for value in (-1, 51, 7.5):
+            self.assertEqual(self.plan(safety_buffer_percent=value).status_code, 422, value)
 
 
 class MissingTableTest(AdminClientTest):

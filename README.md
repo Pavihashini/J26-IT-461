@@ -167,6 +167,36 @@ Demand signals → dish prediction → ingredient totals → preparation recomme
 
 This makes the component a core decision-support engine for reducing waste before ingredients are prepared and consumed.
 
+## Component 02: waste risk model
+
+A Random Forest classifier estimates the chance that a stock batch will be partly wasted (more than 2% of the delivery thrown away). It scores batches that have stock, are not expired and expire within 7 days. The chance is shown beside the rule score on the Stock risk tab; the rule score is separate and stays the baseline.
+
+The 8 inputs:
+
+1. `days_to_expiry`: days until the batch expires
+2. `batch_age_days`: days since it was received
+3. `remaining_share`: stock left divided by the quantity received
+4. `days_of_cover`: days the batch would last at the expected daily use
+5. `cover_ahead_days`: days of earlier-expiring stock that is used first
+6. `projected_unused_share`: share of the batch expected to be unused at expiry
+7. `recent_waste_share`: waste in the last 30 days compared with 30 days of expected use
+8. `weekend_days_left`: Saturdays and Sundays up to the expiry date
+
+Results on the test part (21,020 rows, 6,215 batches). Alert limits were chosen on the validation part.
+
+| Method | Alert limit | AP | Precision | Recall | F1 | Brier |
+|---|---|---|---|---|---|---|
+| Days to expiry only | 1 day or less | 0.165 | 0.196 | 0.378 | 0.258 | - |
+| Rule score, best limit | 58 | 0.316 | 0.455 | 0.542 | 0.495 | - |
+| Rule score at 70 or more | 70 | 0.316 | 0.462 | 0.376 | 0.414 | - |
+| Logistic Regression | 0.334 | 0.791 | 0.733 | 0.697 | 0.714 | 0.0307 |
+| Random Forest (used in the app) | 0.406 | 0.797 | 0.811 | 0.657 | 0.726 | 0.0304 |
+| XGBoost (comparison only) | 0.418 | 0.811 | 0.826 | 0.664 | 0.736 | 0.0288 |
+
+XGBoost scored slightly higher than the Random Forest, and Logistic Regression is almost as good. To repeat the comparison: `pip install -r requirements-train.txt`, then `python train_waste_model.py` in `backend`. The app itself does not need XGBoost.
+
+Based on Kalpana's Hotel menu data. The hotel supplied one list of 49 items. All daily figures, deliveries, expiry dates and waste were made by a computer program, not recorded. Results test the method and do not prove real-world accuracy.
+
 ## Repository Structure
 
 ```text
