@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Cloud, CloudRain, Info, Loader2, LogOut, Minus, Plus, Sun } from 'lucide-react';
-import { initialDishes, ingredientCatalog, todayISO } from '../data/mockData.js';
+import { initialDishes, ingredientCatalog, isoDaysFromNow, todayISO } from '../data/mockData.js';
 import { menuCategories } from '../data/restaurantMenu.js';
 import { fetchCustomerSuggestion, fetchDishForecast, fetchForecastOptions } from '../services/api.js';
 import IngredientForecastPanel from '../components/IngredientForecastPanel.jsx';
 import Dialog from '../components/FcDialog.jsx';
+import { DateNote, WeatherNote } from '../components/AutoNotes.jsx';
+import { useWeather } from '../hooks/useAutoDay.js';
 import { Plate } from './HomePage.jsx';
 import './DemandForecastPage.css';
 
@@ -105,10 +107,10 @@ function useMediaQuery(query) {
   return matches;
 }
 
-function WeatherIcon({ name }) {
+function WeatherIcon({ name, size = 18, className }) {
   const lower = String(name).toLowerCase();
   const Icon = lower.includes('rain') ? CloudRain : lower.includes('sun') ? Sun : Cloud;
-  return <Icon size={18} aria-hidden="true" />;
+  return <Icon size={size} className={className} aria-hidden="true" />;
 }
 
 /* ------------------------------------------------------- shared stepper */
@@ -573,7 +575,6 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
   const [optionsError, setOptionsError] = useState('');
   const [optionsLoading, setOptionsLoading] = useState(true);
   const [restaurant, setRestaurant] = useState('');
-  const [weather, setWeather] = useState('Sunny');
   const [isHoliday, setIsHoliday] = useState(false);
   const [suggestion, setSuggestion] = useState({ status: 'idle' });
   const [attempt, setAttempt] = useState(0);
@@ -596,25 +597,32 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
         if (!mounted.current) return;
         setOptions(data);
         setRestaurant((current) => current || data.restaurants?.[0] || '');
-        setWeather((current) => (data.weather?.includes(current) ? current : data.weather?.includes('Sunny') ? 'Sunny' : data.weather?.[0] || current));
       })
       .catch((reason) => { if (mounted.current) setOptionsError(reason.message); })
       .finally(() => { if (mounted.current) setOptionsLoading(false); });
   }, []);
   useEffect(() => { loadOptions(); }, [loadOptions]);
 
+  // The weather of each day: the user's own choice, else the live forecast. Requests wait while it is loading.
+  const fallbackWeather = !options?.weather || options.weather.includes('Sunny') ? 'Sunny' : options.weather[0];
+  const sky = useWeather(restaurant, Boolean(options), fallbackWeather);
+  const weather = sky.weatherFor(selectedDate);
+  const weatherSource = sky.sourceFor(selectedDate);
+  const weatherLoading = weatherSource === 'loading';
+
   // Asks the customer model for the four choices. Waits a moment after a change and ignores late answers from older choices.
   useEffect(() => {
     if (!options || !restaurant || !validDate) return undefined;
     let stale = false;
     setSuggestion({ status: 'loading' });
+    if (weatherLoading) return undefined;
     const timer = setTimeout(() => {
       fetchCustomerSuggestion({ restaurant_name: restaurant, forecast_date: selectedDate, weather, is_holiday: isHoliday })
         .then((data) => { if (!stale && mounted.current) setSuggestion({ status: 'ready', value: data.customers, errorPercent: data.average_error_percent, warning: data.warning, date: selectedDate }); })
         .catch(() => { if (!stale && mounted.current) setSuggestion({ status: 'error' }); });
     }, ASK_DELAY);
     return () => { stale = true; clearTimeout(timer); };
-  }, [options, restaurant, selectedDate, weather, isHoliday, validDate, attempt]);
+  }, [options, restaurant, selectedDate, weather, weatherLoading, isHoliday, validDate, attempt]);
 
   const retry = () => { if (!options) loadOptions(); else setAttempt((value) => value + 1); };
 
@@ -627,31 +635,34 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
   const chooseDish = (id) => { setChosenId(id); if (!isWide) setCardOpen(true); };
 
   /* the seven days */
-  const inStrip = validDate && selectedDate >= stripStart && selectedDate <= addDays(stripStart, STRIP_DAYS - 1);
+  const inStrip = validDate && stripStart >= todayISO() && selectedDate >= stripStart && selectedDate <= addDays(stripStart, STRIP_DAYS - 1);
   useEffect(() => { if (validDate && !inStrip) setStripStart(selectedDate); }, [validDate, inStrip, selectedDate]);
   const firstDay = inStrip || !validDate ? stripStart : selectedDate;
   const weekDates = useMemo(() => Array.from({ length: STRIP_DAYS }, (_, index) => addDays(firstDay, index)), [firstDay]);
+  const weekSky = weekDates.map((date) => sky.weatherFor(date)).join(',');
+  const weekWeather = useMemo(() => { const values = weekSky.split(','); return Object.fromEntries(weekDates.map((date, index) => [date, values[index]])); }, [weekDates, weekSky]);
 
-  /* the dish forecast: one request gives the seven days of the strip. It is asked again when the restaurant, the weather,
-     the holiday or the first day of the strip changes, and when the selected day changes while the holiday is on. */
+  /* the dish forecast: one request gives the seven days of the strip. It is asked again when the restaurant, the weather
+     of a day, the holiday or the first day of the strip changes, and when the selected day changes while the holiday is on. */
   const holidayDate = isHoliday && validDate ? selectedDate : null;
-  const requestKey = `${restaurant}|${firstDay}|${weather}|${holidayDate}`;
+  const requestKey = `${restaurant}|${firstDay}|${weekSky}|${holidayDate}`;
   useEffect(() => {
     if (!options || !restaurant || !validDate) return undefined;
     let stale = false;
     setDishes({ status: 'loading', key: requestKey });
+    if (weatherLoading) return undefined;
     const timer = setTimeout(() => {
-      fetchDishForecast({ restaurant_name: restaurant, start_date: firstDay, weather, holiday_date: holidayDate, days: STRIP_DAYS })
+      fetchDishForecast({ restaurant_name: restaurant, start_date: firstDay, daily_weather: weekSky.split(','), holiday_date: holidayDate, days: STRIP_DAYS })
         .then((data) => { if (!stale && mounted.current) setDishes({ status: 'ready', key: requestKey, data }); })
         .catch((reason) => { if (!stale && mounted.current) setDishes({ status: 'error', key: requestKey, message: reason.message }); });
     }, ASK_DELAY);
     return () => { stale = true; clearTimeout(timer); };
-  }, [options, restaurant, firstDay, weather, holidayDate, validDate, requestKey, dishAttempt]);
+  }, [options, restaurant, firstDay, weekSky, weatherLoading, holidayDate, validDate, requestKey, dishAttempt]);
 
   // Only an answer to the current choices counts; an older one is never shown.
   let dishState = 'loading';
   if (optionsError) dishState = 'error';
-  else if (options && dishes.key === requestKey && dishes.status !== 'idle') dishState = dishes.status;
+  else if (options && !weatherLoading && dishes.key === requestKey && dishes.status !== 'idle') dishState = dishes.status;
   const dishData = dishState === 'ready' ? dishes.data : null;
   const dayData = dishData?.days.find((entry) => entry.date === selectedDate) || null;
   if (dishState === 'ready' && !dayData) dishState = 'loading';
@@ -756,15 +767,17 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
         <div className="fc-field is-date">
           <label className="fc-label" htmlFor="fc-date">Date</label>
           <input id="fc-date" className="fc-date" type="date" min={todayISO()} value={selectedDate} onChange={(event) => changeDate(event.target.value)} />
+          <p className="fc-field-note"><DateNote date={selectedDate} onAuto={() => setSelectedDate(isoDaysFromNow(1))} linkClass="fc-note-link" /></p>
         </div>
         <div className="fc-field is-weather">
           <span className="fc-label" id="fc-weather-label">Weather</span>
           <div className="fc-seg" role="radiogroup" aria-labelledby="fc-weather-label">
-            {weatherChoices.map((entry) => <label key={entry} className={`fc-seg-opt${weather === entry ? ' is-on' : ''}${controlsOff ? ' is-off' : ''}`}>
-              <input type="radio" name="fc-weather" value={entry} checked={weather === entry} onChange={() => setWeather(entry)} disabled={controlsOff} />
+            {weatherChoices.map((entry) => <label key={entry} className={`fc-seg-opt${!weatherLoading && weather === entry ? ' is-on' : ''}${controlsOff ? ' is-off' : ''}`}>
+              <input type="radio" name="fc-weather" value={entry} checked={!weatherLoading && weather === entry} onChange={() => sky.choose(entry)} disabled={controlsOff} />
               <WeatherIcon name={entry} /><span>{entry}</span>
             </label>)}
           </div>
+          {options && <p className="fc-field-note" aria-live="polite"><WeatherNote weather={sky} date={selectedDate} value={weather} linkClass="fc-note-link" /></p>}
         </div>
         <div className="fc-field is-holiday">
           <span className="fc-label" id="fc-holiday-label">Holiday or festival</span>
@@ -782,13 +795,18 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
       </div>
 
       <ul className="fc-days" aria-label="Choose a day">
-        {days.map((day) => <li key={day.date}>
-          <button type="button" className={`fc-day${day.date === selectedDate ? ' is-on' : ''}`} aria-pressed={day.date === selectedDate} onClick={() => setSelectedDate(day.date)} aria-label={day.total === null ? `${longDate(day.date)}, orders not ready` : `${longDate(day.date)}, ${count(day.total)} orders expected`}>
-            <span className="fc-day-name">{shortWeekday(day.date)}</span>
-            <span className="fc-day-date">{shortDate(day.date)}</span>
-            <b className="fc-day-total">{day.total === null ? noDay : count(day.total)}</b>
-          </button>
-        </li>)}
+        {days.map((day) => {
+          const known = ['own', 'forecast'].includes(sky.sourceFor(day.date));
+          const orders = day.total === null ? 'orders not ready' : `${count(day.total)} orders expected`;
+          return <li key={day.date}>
+            <button type="button" className={`fc-day${day.date === selectedDate ? ' is-on' : ''}`} aria-pressed={day.date === selectedDate} onClick={() => setSelectedDate(day.date)} aria-label={`${longDate(day.date)}, ${orders}, ${known ? `${weekWeather[day.date]} weather` : 'no weather forecast'}`}>
+              {known && <WeatherIcon name={weekWeather[day.date]} size={16} className="fc-day-sky" />}
+              <span className="fc-day-name">{shortWeekday(day.date)}</span>
+              <span className="fc-day-date">{shortDate(day.date)}</span>
+              <b className="fc-day-total">{day.total === null ? noDay : count(day.total)}</b>
+            </button>
+          </li>;
+        })}
       </ul>
     </section>
 
@@ -799,7 +817,7 @@ export default function DemandForecastPage({ selectedDate, setSelectedDate, prep
     {validDate && <PlanTab active={tab === 'plan'} isWide={isWide} forecast={forecast} selectedId={chosenId} onChoose={chooseDish} cardOpen={cardOpen} onCloseCard={() => setCardOpen(false)} setPrepare={setPrepare} resetPrepare={resetPrepare} suggestion={suggestion} dayNote={dayNote} />}
     {validDate && <IngredientsTab active={tab === 'ingredients'} isWide={isWide} forecast={forecast} setPrepare={setPrepare} resetPrepare={resetPrepare} />}
     <div className="fc-content is-wide" role="tabpanel" id="fc-panel-daily" aria-labelledby="fc-tab-daily" hidden={tab !== 'daily'}>
-      <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weather={weather} isHoliday={isHoliday} heroCustomers={heroCustomers} customerErrorPercent={suggestion.errorPercent} />
+      <IngredientForecastPanel selectedDate={selectedDate} onSelectDate={setSelectedDate} weekDates={weekDates} isWide={isWide} options={options} optionsError={optionsError} optionsLoading={optionsLoading} onRetryOptions={loadOptions} restaurant={restaurant} weekWeather={weekWeather} weatherLoading={weatherLoading} ownWeather={weatherSource === 'own' ? weather : ''} fallbackWeather={fallbackWeather} isHoliday={isHoliday} heroCustomers={heroCustomers} customerErrorPercent={suggestion.errorPercent} />
     </div>
 
     <div className="fc-notice-wrap"><div className="fc-notice"><Info size={16} aria-hidden="true" /><span>{NOTICE}</span></div></div>

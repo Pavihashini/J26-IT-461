@@ -9,7 +9,7 @@ import GuestPage from './pages/GuestPage.jsx';
 import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import WelcomeBanner from './components/WelcomeBanner.jsx';
-import { isoDaysFromNow } from './data/mockData.js';
+import { usePlannedDate } from './hooks/useAutoDay.js';
 import { fetchCurrentUser, fetchHealth, getStoredToken, setSessionToken } from './services/api.js';
 
 const navigation = [
@@ -22,8 +22,7 @@ function Dashboard({ user, onLogout }) {
   const allowedNavigation = navigation.filter((item) => item.roles.includes(user.role));
   const [backendStatus, setBackendStatus] = useState('checking');
   const [activeTab, setActiveTab] = useState(allowedNavigation[0]?.id);
-  const initialForecastDate = isoDaysFromNow(1);
-  const [selectedDate, setSelectedDate] = useState(initialForecastDate);
+  const [selectedDate, setSelectedDate] = usePlannedDate();
   const [prepQuantities, setPrepQuantities] = useState({}); // only the numbers the user typed or changed
   const activeSection = allowedNavigation.find((item) => item.id === activeTab) || allowedNavigation[0];
 

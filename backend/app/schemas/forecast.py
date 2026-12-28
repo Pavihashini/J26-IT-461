@@ -121,6 +121,7 @@ class DishEffects(BaseModel):
 class DishDayForecast(BaseModel):
     date: date
     weekday: str
+    weather: str
     groups: list[DishGroupForecast]
     dishes: list[DishForecastItem]
     effects: DishEffects
@@ -134,3 +135,16 @@ class DishForecastResponse(BaseModel):
     shares_note: str | None = None
     days: list[DishDayForecast]
     metrics: dict | None = None
+
+
+class WeatherDay(BaseModel):
+    date: date
+    weather: str
+    rain_mm: float
+
+
+class WeatherForecastResponse(BaseModel):
+    restaurant_name: str
+    district: str
+    source: str
+    days: list[WeatherDay]

@@ -6,6 +6,8 @@ import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '.
 import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
 import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText, wholeAmount } from '../data/shoppingList.js';
 import { MARKET_PRICES } from '../data/marketPrices.js';
+import { DateNote, WeatherNote } from './AutoNotes.jsx';
+import { useWeather } from '../hooks/useAutoDay.js';
 
 
 // Friendly names and units are for the screen only; the API always gets the original ingredient names.
@@ -42,7 +44,6 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const [customers, setCustomers] = useState('');
   const [customerMode, setCustomerMode] = useState('auto');
   const [suggestion, setSuggestion] = useState({ status: 'idle' });
-  const [weather, setWeather] = useState('');
   const [view, setView] = useState('cook');
   const [showAllBuy, setShowAllBuy] = useState(false);
   const [typed, setTyped] = useState({}); // amounts the user typed; '' means the user emptied the field (counts as 0)
@@ -65,7 +66,6 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
         if (!mounted.current) return;
         setOptions(data);
         setRestaurant((current) => current || data.restaurants[0] || '');
-        setWeather((current) => current || (data.weather?.includes('Sunny') ? 'Sunny' : data.weather?.[0] || ''));
       })
       .catch((reason) => { if (mounted.current) setOptionsError(reason.message); })
       .finally(() => { if (mounted.current) setOptionsLoading(false); });
@@ -106,14 +106,20 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   }, [stock]);
   const customersOk = /^\d+$/.test(customers.trim()) && Number(customers) <= MAX_CUSTOMERS;
   const validDate = ISO_DATE.test(selectedDate || '');
+  // The weather of the planned day: the user's own choice, else the live forecast.
+  const fallbackWeather = options?.weather?.includes('Sunny') ? 'Sunny' : options?.weather?.[0] || '';
+  const sky = useWeather(restaurant, enabled && Boolean(options), fallbackWeather);
+  const weather = sky.weatherFor(selectedDate);
+  const weatherLoading = sky.sourceFor(selectedDate) === 'loading';
   const waiting = customerMode === 'auto' && suggestion.status === 'loading';
-  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting;
+  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting && !weatherLoading;
 
   // Asks the customer model for the chosen restaurant, date, weather and holiday. Late answers from older choices are ignored.
   useEffect(() => {
     if (!enabled || !options || !restaurant || !validDate) return undefined;
     let stale = false;
     setSuggestion({ status: 'loading' });
+    if (weatherLoading) return undefined;
     const timer = setTimeout(() => {
       fetchCustomerSuggestion({ restaurant_name: restaurant, forecast_date: selectedDate, weather, is_holiday: isHoliday })
         .then((data) => {
@@ -128,7 +134,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
         });
     }, ASK_DELAY);
     return () => { stale = true; clearTimeout(timer); };
-  }, [enabled, options, restaurant, selectedDate, weather, isHoliday, validDate]);
+  }, [enabled, options, restaurant, selectedDate, weather, weatherLoading, isHoliday, validDate]);
   const keyOf = (payloadStock, name, holiday, people, sky, soon, extra) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, buffer: extra, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
   const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring), buffer);
   const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
@@ -163,7 +169,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const clearAll = () => setTyped(Object.fromEntries((options?.ingredients ?? []).map((item) => [item.name, ''])));
   const hasTyped = Object.keys(typed).length > 0;
   const hasAmounts = Object.values(stock).some((value) => value !== '');
-  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, buffer, setBuffer, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, buffer, setBuffer, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather: sky.choose, sky, weatherLoading, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -494,6 +500,7 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
             <div className="iv-day-field">
               <label htmlFor="iv-plan-date">Date</label>
               <input id="iv-plan-date" type="date" min={isoDaysFromNow(0)} value={planner.date} onChange={(event) => planner.setDate(event.target.value)} />
+              <p className="iv-day-note iv-day-hint"><DateNote date={planner.date} onAuto={() => planner.setDate(isoDaysFromNow(1))} linkClass="iv-link iv-day-use" /></p>
             </div>
             <div className="iv-day-field">
               <label htmlFor="iv-plan-customers">Expected customers</label>
@@ -503,9 +510,13 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
             {options.weather?.length > 0 && <div className="iv-day-field">
               <label htmlFor="iv-plan-weather">Weather</label>
               <span className="iv-day-select">
-                <select id="iv-plan-weather" value={planner.weather} onChange={(event) => planner.setWeather(event.target.value)}>{options.weather.map((name) => <option key={name} value={name}>{name}</option>)}</select>
+                <select id="iv-plan-weather" value={planner.weatherLoading ? '' : planner.weather} onChange={(event) => planner.setWeather(event.target.value)}>
+                  {planner.weatherLoading && <option value="" disabled>{'\u2026'}</option>}
+                  {options.weather.map((name) => <option key={name} value={name}>{name}</option>)}
+                </select>
                 <ChevronDown size={18} aria-hidden="true" />
               </span>
+              <p className="iv-day-note iv-day-hint" aria-live="polite"><WeatherNote weather={planner.sky} date={planner.date} value={planner.weather} linkClass="iv-link iv-day-use" /></p>
             </div>}
           </div>
           <BufferField planner={planner} />

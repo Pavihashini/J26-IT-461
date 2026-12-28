@@ -74,10 +74,11 @@ function Note({ tone = 'info', children, role }) {
 // One day of the week: customers first (a typed number or the model's suggestion), then the ingredient forecast.
 async function predictDay(date, choices, knownCustomers) {
   const isHoliday = choices.holidayDate === date;
+  const weather = choices.weekWeather[date];
   let customers = knownCustomers;
   if (customers === null || customers === undefined) {
     try {
-      const suggestion = await fetchCustomerSuggestion({ restaurant_name: choices.restaurant, forecast_date: date, weather: choices.weather, is_holiday: isHoliday });
+      const suggestion = await fetchCustomerSuggestion({ restaurant_name: choices.restaurant, forecast_date: date, weather, is_holiday: isHoliday });
       customers = suggestion.customers;
     } catch (reason) {
       return { status: 'error', customers: null, message: reason.message };
@@ -88,7 +89,7 @@ async function predictDay(date, choices, knownCustomers) {
       restaurant_name: choices.restaurant,
       forecast_date: date,
       estimated_customers: customers,
-      weather: choices.weather,
+      weather,
       is_holiday: isHoliday,
     });
     return {
@@ -283,10 +284,10 @@ function HowItWorked({ saved, metrics, customerError, result, focusDate, ingredi
 }
 
 /* ------------------------------------------------------------------- panel */
-// Restaurant, weather and holiday come from the page header; the page also loads the options once and hands them down.
+// Restaurant, the weather of each day and holiday come from the page header; the page also loads the options once and hands them down.
 // heroCustomers = { status: 'loading' | 'ready' | 'error', value }: the customer number of the selected day from the header.
 // weekDates = the seven days of the header's day strip.
-export default function IngredientForecastPanel({ selectedDate, onSelectDate, weekDates, isWide, options, optionsError, optionsLoading, onRetryOptions, restaurant, weather, isHoliday, heroCustomers, customerErrorPercent }) {
+export default function IngredientForecastPanel({ selectedDate, onSelectDate, weekDates, isWide, options, optionsError, optionsLoading, onRetryOptions, restaurant, weekWeather, weatherLoading, ownWeather, fallbackWeather, isHoliday, heroCustomers, customerErrorPercent }) {
   const [typedByDate, setTypedByDate] = useState({}); // customers typed for one day each
   const [bufferPercent, setBufferPercent] = useState(10);
   const [result, setResult] = useState(null); // { choices, days: { date: { status, customers, forecasts, ranges } } }
@@ -307,15 +308,16 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
   const customersOk = customers.trim() !== '' && Number.isFinite(Number(customers)) && Number(customers) >= 0 && Number(customers) <= MAX_CUSTOMERS;
   const customersValue = customersOk ? Math.round(Number(customers)) : null;
   const running = progress !== null;
-  const canPredict = Boolean(restaurant) && customersOk && !running && weekDates.length > 0;
+  const canPredict = Boolean(restaurant) && customersOk && !running && !weatherLoading && weekDates.length > 0;
   const showUse = heroReady && own && String(heroCustomers.value) !== typedByDate[selectedDate];
 
   const weekKey = weekDates.join(',');
+  const skyKey = weekDates.map((date) => weekWeather[date]).join(',');
   const holidayDate = isHoliday ? selectedDate : null;
   const used = result?.choices;
   const usedCustomers = result?.days[selectedDate]?.customers;
   const stale = Boolean(result && used && (
-    used.restaurant !== restaurant || used.weather !== weather || used.weekKey !== weekKey || used.holidayDate !== holidayDate
+    used.restaurant !== restaurant || used.skyKey !== skyKey || used.weekKey !== weekKey || used.holidayDate !== holidayDate
     || (customersValue !== null && usedCustomers !== null && usedCustomers !== undefined && usedCustomers !== customersValue)
   ));
   const focusDate = result ? (result.days[selectedDate] ? selectedDate : used.selectedDate) : selectedDate;
@@ -336,7 +338,7 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
     const run = runId.current;
     const current = () => mounted.current && runId.current === run;
     const choices = {
-      restaurant, weather, weekKey, dates: weekDates, selectedDate, holidayDate, typedSelected: own,
+      restaurant, weekWeather, skyKey, weekKey, dates: weekDates, selectedDate, holidayDate, typedSelected: own,
       typed: Object.fromEntries(Object.entries(typedByDate).filter(([date, value]) => date !== selectedDate && weekDates.includes(date) && validQty(value)).map(([date, value]) => [date, Math.round(Number(value))])),
     };
     const order = [selectedDate, ...weekDates.filter((date) => date !== selectedDate)];
@@ -416,7 +418,7 @@ export default function IngredientForecastPanel({ selectedDate, onSelectDate, we
     {bufferText && <p className="fc-dk-buffer" aria-live="polite">{bufferText}</p>}
     <p id="fc-daily-customers-note" className="fc-dk-note" aria-live="polite">
       {noteText}{showUse && <> <button type="button" className="fc-link" onClick={useHeroNumber}>Use {Number(heroCustomers.value).toLocaleString('en-LK')}</button></>}
-      {' '}Using {restaurant || 'no restaurant'} and {weather ? weather.toLowerCase() : 'no'} weather for all seven days{isHoliday ? '; the holiday counts for the selected day only' : ''}.
+      {' '}Using {restaurant || 'no restaurant'} and {ownWeather ? `${ownWeather.toLowerCase()} weather for all seven days` : `the weather shown on each day above (${fallbackWeather} where there is no forecast)`}{isHoliday ? '; the holiday counts for the selected day only' : ''}.
     </p>
 
     <div className="fc-wk-head">

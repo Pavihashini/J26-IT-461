@@ -110,9 +110,13 @@ export function fetchForecastOptions() {
   return requestJson('/api/forecast/options');
 }
 
-export function fetchDishForecast({ restaurant_name, start_date, weather, holiday_date, days }) {
+export function fetchWeatherForecast(restaurant_name) {
+  return requestJson(`/api/forecast/weather?${new URLSearchParams({ restaurant_name })}`);
+}
+
+export function fetchDishForecast({ restaurant_name, start_date, daily_weather, holiday_date, days }) {
   const params = new URLSearchParams({ restaurant_name, start_date, days: String(days) });
-  if (weather) params.set('weather', weather);
+  if (daily_weather?.length) params.set('daily_weather', daily_weather.join(','));
   if (holiday_date) params.set('holiday_date', holiday_date);
   return requestJson(`/api/forecast/dishes?${params}`);
 }

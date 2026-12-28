@@ -420,6 +420,7 @@ body:has(.iv-shell) { background: #fff; }
 .iv-day-note:empty { display: none; }
 .iv-day-err { font-weight: 600; color: var(--iv-dark-red); }
 .iv-day-hint { color: var(--iv-muted); }
+.iv-day-hint a { color: var(--iv-forest); font-weight: 700; text-decoration: underline; }
 .iv-day-use { font-size: 14px; white-space: nowrap; }
 .iv-day-buffer { margin-top: 16px; }
 .iv-day-label { display: block; margin-bottom: 6px; font-size: 14px; font-weight: 600; }

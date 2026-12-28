@@ -17,8 +17,9 @@ from app.schemas.forecast import (
     PurchaseItem,
     StockPlanRequest,
     StockPlanResponse,
+    WeatherForecastResponse,
 )
-from app.services import menu_planner
+from app.services import menu_planner, weather as weather_service
 
 router = APIRouter(prefix="/api/forecast", tags=["forecast"], dependencies=[Depends(require_admin)])
 
@@ -45,6 +46,23 @@ def forecast_options() -> ForecastOptions:
         weather=model.WEATHER_OPTIONS,
         ingredients=[IngredientOption(name=name, unit=model.unit_for(name)) for name in model.ingredient_names()],
         metrics=metrics,
+    )
+
+
+@router.get("/weather", response_model=WeatherForecastResponse)
+def weather_forecast(restaurant_name: str) -> WeatherForecastResponse:
+    """The coming days' weather for one restaurant's town, from Open-Meteo, as Sunny, Cloudy or Rainy."""
+    if restaurant_name not in model.RESTAURANT_DISTRICTS:
+        raise HTTPException(status_code=422, detail="Unknown restaurant.")
+    try:
+        days = weather_service.forecast(restaurant_name)
+    except weather_service.WeatherUnavailable as error:
+        raise HTTPException(status_code=503, detail=str(error)) from error
+    return WeatherForecastResponse(
+        restaurant_name=restaurant_name,
+        district=model.RESTAURANT_DISTRICTS[restaurant_name],
+        source=weather_service.SOURCE,
+        days=days,
     )
 
 
@@ -132,10 +150,12 @@ def forecast_dishes(
     weather: str = "Sunny",
     holiday_date: date | None = None,
     days: int = Query(default=7, ge=1, le=14),
+    daily_weather: str | None = None,
 ) -> DishForecastResponse:
     """Portions of the five menu groups (Poisson Regression) and of the 18 dishes (a fixed split), for several days.
 
-    The weather counts for every day. The holiday counts only on holiday_date. Only the group forecast is
+    The weather counts for every day; daily_weather (one value per day, separated by commas) replaces it.
+    The holiday counts only on holiday_date. Only the group forecast is
     machine learning; the split into dishes and the biryani numbers are sample assumptions.
     """
     try:
@@ -146,16 +166,19 @@ def forecast_dishes(
         raise HTTPException(status_code=503, detail="The dish forecast model could not be loaded.") from error
     if restaurant_name not in dish_model.restaurants():
         raise HTTPException(status_code=422, detail="Unknown restaurant.")
-    if weather not in dish_model.weather_options():
+    per_day = [weather] * days if daily_weather is None else daily_weather.split(",")
+    if len(per_day) != days:
+        raise HTTPException(status_code=422, detail="Give one weather value for each day.")
+    if any(value not in dish_model.weather_options() for value in per_day):
         raise HTTPException(status_code=422, detail="Unknown weather value.")
     dates = [start_date + timedelta(days=offset) for offset in range(days)]
     return DishForecastResponse(
         restaurant_name=restaurant_name,
-        weather=weather,
+        weather=weather if daily_weather is None else daily_weather,
         holiday_date=holiday_date,
         suggested_buffer_percent=dish_model.SUGGESTED_BUFFER_PERCENT,
         shares_note=dish_model.note(),
-        days=[dish_model.day_forecast(restaurant_name, day, weather, day == holiday_date) for day in dates],
+        days=[{**dish_model.day_forecast(restaurant_name, day, value, day == holiday_date), "weather": value} for day, value in zip(dates, per_day)],
         metrics=dish_model.metrics(),
     )
 
