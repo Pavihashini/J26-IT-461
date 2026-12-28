@@ -94,6 +94,7 @@ const sendJson = (path, method, body) => requestJson(path, { method, headers: { 
 
 // Component 02: inventory, waste risk and cost & savings (admin only).
 export const fetchInventory = () => requestJson('/api/inventory/items');
+export const fetchWasteRisk = () => requestJson('/api/inventory/waste-risk');
 export const createInventoryItem = (payload) => sendJson('/api/inventory/items', 'POST', payload);
 export const updateInventoryItem = (id, payload) => sendJson(`/api/inventory/items/${id}`, 'PATCH', payload);
 export const removeInventoryItem = (id) => requestJson(`/api/inventory/items/${id}`, { method: 'DELETE' });

@@ -194,6 +194,25 @@ class CookResult(BaseModel):
     usage: list[CookUsage]
 
 
+class BatchWasteRisk(BaseModel):
+    batch_id: int
+    ingredient_id: int
+    probability: float | None
+    alert: bool
+    reason: str | None
+
+
+class WasteRisk(BaseModel):
+    model: str
+    alert_limit: float
+    average_precision: float
+    precision: float
+    recall: float
+    rule_score_average_precision: float
+    data_note: str
+    batches: list[BatchWasteRisk]
+
+
 class ReasonTotal(BaseModel):
     reason: str
     cost: float

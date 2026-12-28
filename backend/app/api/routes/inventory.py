@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from app.api.deps import require_admin
 from app.db.session import get_db
+from app.ml import waste_risk_model
 from app.schemas.inventory import (
     BatchUpdate,
     CookRequest,
@@ -23,6 +24,7 @@ from app.schemas.inventory import (
     WasteCreate,
     WasteOut,
     WasteResult,
+    WasteRisk,
     WasteUpdate,
 )
 from app.services import inventory as service
@@ -47,6 +49,17 @@ def _commit(db: Session) -> None:
 @router.get("/items", response_model=InventoryOverview)
 def list_items(db: DbSession) -> dict:
     return service.build_overview(db, service.get_restaurant(db), _today())
+
+
+@router.get("/waste-risk", response_model=WasteRisk)
+def waste_risk(db: DbSession) -> dict:
+    """Read only. The AI chance of waste per batch; the rule score in /items does not use it."""
+    today = _today()
+    overview = service.build_overview(db, service.get_restaurant(db), today)
+    try:
+        return waste_risk_model.assess(overview["items"], today)
+    except FileNotFoundError as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 
 
 @router.post("/items", response_model=ItemOut, status_code=status.HTTP_201_CREATED)

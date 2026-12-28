@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CalendarClock, CheckCircle2, ChefHat, Info, LogOut, Minus, PackageX, Pencil, Plus, Search, Trash2, TrendingDown, Truck, X } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
-import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
+import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, fetchWasteRisk, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
 import StockPlannerPanel, { PlanHero, usePlanner } from '../components/StockPlannerPanel.jsx';
 import { restaurantMenu, menuCategories } from '../data/restaurantMenu.js';
@@ -377,8 +377,58 @@ function Hero({ overview, loading, loadError }) {
   </div>;
 }
 
+/* -------------------------------------------------------------- AI model */
+// The model's chance is never shown as certain.
+const chanceText = (chance) => (chance < 0.01 ? 'under 1%' : chance > 0.99 ? 'over 99%' : `${Math.round(chance * 100)}%`);
+
+const NO_CHANCE_TEXT = {
+  'no stock': 'There is no stock to check.',
+  expired: 'The stock has already expired.',
+  'more than 7 days left': 'The model only checks stock that expires within 7 days.',
+  'no expected use': 'This item has no expected weekly use, so the model cannot estimate it.',
+};
+
+function whyNoChance(rows) {
+  if (rows.length === 0) return NO_CHANCE_TEXT['no stock'];
+  const reasons = new Set(rows.map((row) => row.reason));
+  return (reasons.size === 1 && NO_CHANCE_TEXT[rows[0].reason]) || 'The model only checks unexpired stock that expires within 7 days, and no delivery here does.';
+}
+
+// ai = { data, failed, byBatch }. data is null while the first load runs or after a failure.
+function AiBox({ item, ai }) {
+  const [open, setOpen] = useState(false);
+  const { data, failed, byBatch } = ai;
+  const rows = item.batches.map((batch) => byBatch.get(batch.id)).filter(Boolean);
+  const scored = rows.filter((row) => row.probability !== null);
+  const alert = scored.some((row) => row.alert);
+  const percent = (value) => `${Math.round(value * 100)}%`;
+
+  let body;
+  if (failed) body = <p className="iv-ai-line">The waste model is not available right now.</p>;
+  else if (!data || rows.length < item.batches.length) body = <p className="iv-ai-line" role="status">Checking with the AI model…</p>;
+  else if (scored.length === 0) body = <p className="iv-ai-line">{whyNoChance(rows)}</p>;
+  else body = <>
+    <p className="iv-ai-line"><strong>{chanceText(Math.max(...scored.map((row) => row.probability)))}</strong> chance that some of this stock is wasted</p>
+    <p className={`iv-ai-verdict ${alert ? 'is-alert' : 'is-ok'}`}>{alert ? 'At risk of waste' : 'Likely to be used in time'}</p>
+  </>;
+
+  return <section className="iv-ai" aria-label="What the AI model says">
+    <div className="iv-ai-head"><h3>What the AI model says</h3><span className="iv-pill is-low">Random Forest model</span></div>
+    {body}
+    <p className="iv-ai-note">Learned from deliveries and waste made by a computer program, not recorded ones. Use it as a hint, not a food safety check.</p>
+    {data && <>
+      <button type="button" className="iv-link iv-ai-more" aria-expanded={open} onClick={() => setOpen((value) => !value)}>How good is this model?</button>
+      {open && <div className="iv-ai-about">
+        <p>Average precision {data.average_precision.toFixed(3)}, precision {percent(data.precision)}, recall {percent(data.recall)}. The rule score's average precision is {data.rule_score_average_precision.toFixed(3)}.</p>
+        <p>{data.data_note}</p>
+        <p>These scores show that the method works on this data.</p>
+      </div>}
+    </>}
+  </section>;
+}
+
 /* ----------------------------------------------------------- item details */
-function DetailPanel({ item, note, onCook, onDelivery, onWaste, onEdit, onBatch }) {
+function DetailPanel({ item, ai, note, onCook, onDelivery, onWaste, onEdit, onBatch }) {
   const level = levelOf(item);
   const batches = [...item.batches].sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
   const first = batches[0];
@@ -420,6 +470,8 @@ function DetailPanel({ item, note, onCook, onDelivery, onWaste, onEdit, onBatch 
       {item.waste_last_30_days > 0 && <li><TrendingDown size={18} aria-hidden="true" /><span>{withUnit(item.waste_last_30_days, item.unit)} was wasted in the last 30 days.</span></li>}
     </ul>
 
+    <AiBox item={item} ai={ai} />
+
     <h3>What to do</h3>
     <p className="iv-todo">{item.recommendation}</p>
 
@@ -440,6 +492,7 @@ function DetailPanel({ item, note, onCook, onDelivery, onWaste, onEdit, onBatch 
             <strong>{quantityText(batch.quantity_remaining)} {unitText(item.unit, batch.quantity_remaining)} at {formatLKR(batch.purchase_cost_per_unit)}/{item.unit}</strong>
             <span>{batch.expired ? `Expired ${shortDate(batch.expiry_date)}` : `Expires ${shortDate(batch.expiry_date)}`}{!batch.expired && batch.unused_at_expiry > 0 ? `, ${withUnit(batch.unused_at_expiry, item.unit)} may go unused` : ''}</span>
             {batch.batch_reference && <span>Ref {batch.batch_reference}</span>}
+            {ai.byBatch.get(batch.id)?.probability != null && <span>AI: {chanceText(ai.byBatch.get(batch.id).probability)}</span>}
           </div>
           <div className="iv-delivery-side">
             {batch.expired && <span className="iv-pill is-high">Expired</span>}
@@ -453,7 +506,7 @@ function DetailPanel({ item, note, onCook, onDelivery, onWaste, onEdit, onBatch 
 }
 
 /* ------------------------------------------------------------ stock risk tab */
-function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOpenCost }) {
+function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, onOpenCost }) {
   const { items } = overview;
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState('All');
@@ -463,27 +516,34 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
   const [wasteNotice, setWasteNotice] = useState('');
   const [cookNote, setCookNote] = useState('');
 
+  const alertIds = useMemo(() => new Set((ai.data?.batches ?? []).filter((row) => row.alert).map((row) => row.ingredient_id)), [ai.data]);
+  // Without the model there is no "AI alerts" pill, so that filter cannot stay chosen.
+  const activeFilter = filter === 'AI alerts' && !ai.data ? 'All' : filter;
+  const filterNames = ['All', 'High', 'Medium', 'Low', 'Running low', ...(ai.data ? ['AI alerts'] : [])];
+
   const counts = useMemo(() => ({
     All: items.length,
     High: items.filter((item) => levelOf(item) === 'high').length,
     Medium: items.filter((item) => levelOf(item) === 'medium').length,
     Low: items.filter((item) => levelOf(item) === 'low').length,
     'Running low': items.filter(isUnderstock).length,
-  }), [items]);
+    'AI alerts': items.filter((item) => alertIds.has(item.id)).length,
+  }), [items, alertIds]);
 
   const visible = useMemo(() => {
     const needle = query.trim().toLowerCase();
     const matches = items.filter((item) => {
       if (needle && !item.name.toLowerCase().includes(needle)) return false;
-      if (filter === 'All') return true;
-      if (filter === 'Running low') return isUnderstock(item);
-      return levelOf(item) === filter.toLowerCase();
+      if (activeFilter === 'All') return true;
+      if (activeFilter === 'Running low') return isUnderstock(item);
+      if (activeFilter === 'AI alerts') return alertIds.has(item.id);
+      return levelOf(item) === activeFilter.toLowerCase();
     });
     return matches.sort((a, b) => b.risk_score - a.risk_score || b.value_at_risk - a.value_at_risk);
-  }, [items, query, filter]);
+  }, [items, query, activeFilter, alertIds]);
 
   const selected = visible.find((item) => item.id === selectedId) ?? (isWide ? visible[0] : undefined);
-  const filtersActive = query.trim() !== '' || filter !== 'All';
+  const filtersActive = query.trim() !== '' || activeFilter !== 'All';
   const clearFilters = () => { setQuery(''); setFilter('All'); };
 
   useEffect(() => { setCookNote(''); }, [selected?.id]);
@@ -529,6 +589,7 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
   };
 
   const detailProps = {
+    ai,
     note: cookNote,
     onCook: cookWith,
     onDelivery: (item) => openModal({ kind: 'delivery', id: item.id }),
@@ -540,8 +601,8 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
   return <>
     <div className="iv-content is-risk" role="tabpanel" id="iv-panel-risk" aria-labelledby="iv-tab-risk" hidden={!active}>
       <div className="iv-toolbar">
-        <div className="iv-pills" role="group" aria-label="Filter by risk level">
-          {['All', 'High', 'Medium', 'Low', 'Running low'].map((name) => <button type="button" key={name} className={`iv-filter${filter === name ? ' is-active' : ''}`} aria-pressed={filter === name} onClick={() => setFilter(name)}>{name}<b>{counts[name]}</b></button>)}
+        <div className="iv-pills is-wrap" role="group" aria-label="Filter by risk level">
+          {filterNames.map((name) => <button type="button" key={name} className={`iv-filter${activeFilter === name ? ' is-active' : ''}`} aria-pressed={activeFilter === name} onClick={() => setFilter(name)}>{name}<b>{counts[name]}</b></button>)}
         </div>
         <div className="iv-tools">
           <label className="iv-search"><Search size={17} aria-hidden="true" /><input type="search" value={query} onChange={(event) => setQuery(event.target.value)} placeholder="Search items" aria-label="Search items" /></label>
@@ -585,7 +646,7 @@ function RiskTab({ active, isWide, overview, change, dishState, onOpenCook, onOp
 
     {isWide && <aside className="iv-card-col" hidden={!active} aria-label="Selected item">
       {selected && <div className="iv-card"><DetailPanel key={selected.id} item={selected} {...detailProps} /></div>}
-      {selected && <p className="iv-card-foot">Scores are rule based: expiry, unused share and recent waste.</p>}
+      {selected && <p className="iv-card-foot">The score is rule based: expiry, unused share and recent waste. The AI chance is separate.</p>}
     </aside>}
   </>;
 }
@@ -1146,6 +1207,18 @@ export default function InventoryRiskPage({ selectedDate, setSelectedDate, user,
   }, []);
   useEffect(() => { load(); }, [load]);
 
+  // The AI chances are read after the inventory and again after every stock change (each gives a new overview).
+  const [waste, setWaste] = useState({ data: null, failed: false });
+  useEffect(() => {
+    if (!overview) return undefined;
+    let cancelled = false;
+    fetchWasteRisk()
+      .then((data) => { if (!cancelled) setWaste({ data, failed: false }); })
+      .catch(() => { if (!cancelled) setWaste({ data: null, failed: true }); });
+    return () => { cancelled = true; };
+  }, [overview]);
+  const ai = useMemo(() => ({ ...waste, byBatch: new Map((waste.data?.batches ?? []).map((row) => [row.batch_id, row])) }), [waste]);
+
   // Runs a change on the server, then re-reads stock so every figure on the page comes from the database.
   const change = useCallback(async (action) => {
     const result = await action();
@@ -1269,7 +1342,7 @@ export default function InventoryRiskPage({ selectedDate, setSelectedDate, user,
       {loadError && <><Callout tone="warning">{overview ? `Could not refresh the inventory: ${loadError}` : `Could not load the inventory: ${loadError}`}</Callout><div><button type="button" className="iv-btn is-outline" onClick={() => { setLoading(true); load(); }}>Try again</button></div></>}
     </div>}
 
-    {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} change={change} dishState={dishState} onOpenCook={(dishId) => { cook.chooseDish(dishId); if (!isWide) setCookCardOpen(true); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
+    {overview && <RiskTab active={tab === 'risk'} isWide={isWide} overview={overview} ai={ai} change={change} dishState={dishState} onOpenCook={(dishId) => { cook.chooseDish(dishId); if (!isWide) setCookCardOpen(true); goTo('cook', { focus: true }); }} onOpenCost={() => goTo('cost', { focus: true })} />}
 
     {visited.current.has('cook') && <CookTab active={tab === 'cook'} isWide={isWide} dishState={dishState} infos={dishInfos} activeInfo={activeDish} itemsById={itemsById} portionCount={cookPortionCount} cook={cook} />}
     {visited.current.has('plan') && <StockPlannerPanel planner={planner} active={tab === 'plan'} isWide={isWide} onUpdate={runPlan} />}
