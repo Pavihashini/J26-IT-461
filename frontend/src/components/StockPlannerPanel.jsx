@@ -4,7 +4,7 @@ import { ChevronDown, Download, Info, Loader2, Printer, Search } from 'lucide-re
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
 import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
-import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText } from '../data/shoppingList.js';
+import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText, wholeAmount } from '../data/shoppingList.js';
 import { MARKET_PRICES } from '../data/marketPrices.js';
 
 
@@ -296,29 +296,46 @@ function CookView({ planner }) {
 }
 
 // The hidden block that is printed. It is only shown while this list is being printed (see the print rules in the CSS).
-function PrintList({ list, printedRef }) {
-  return createPortal(<div className="iv-print-host" aria-hidden="true">
-    <h1>SmartPlate shopping list</h1>
-    <p className="iv-pr-restaurant">{list.restaurant}</p>
-    <p className="iv-pr-date">For {longDate(list.date)}</p>
-    <p className="iv-pr-used">Plan used: {list.summary}. {list.bufferLine}</p>
+function PrintList({ list, printedRef, logoRef }) {
+  const { rows } = list;
+  const line = (row, index) => <tr key={row.ingredient} className={`iv-pr-row${index % 2 ? ' is-alt' : ''}`}>
+    <td className="iv-pr-box"><span className="iv-pr-square" /></td>
+    <td>{row.name}</td>
+    <td className="iv-pr-buy">{quantity(row.amount)} {row.unitText}</td>
+    <td className="iv-pr-cost">{row.cost === null ? 'No price' : wholeAmount(row.cost)}</td>
+  </tr>;
+  const gap = <tr className="iv-pr-gap" aria-hidden="true"><td colSpan={4} /></tr>;
+  return createPortal(<div className={`iv-print-host${rows.length > 29 ? ' is-tight' : ''}`}>
+    <div className="iv-pr-head">
+      <div>
+        <h1>{list.restaurant}</h1>
+        <p>{longDate(list.date)}</p>
+      </div>
+      <div className="iv-pr-brand"><img ref={logoRef} src="/smartplate-logo.svg" alt="" /><span>SmartPlate</span></div>
+    </div>
     <table>
-      <thead><tr><th className="iv-pr-box" /><th>Item</th><th className="iv-pr-num">Buy</th><th className="iv-pr-num">Price per unit</th><th className="iv-pr-num">Cost</th></tr></thead>
-      <tbody>
-        {list.rows.map((row) => <tr key={row.ingredient}>
-          <td className="iv-pr-box"><span className="iv-pr-square" /></td>
-          <td>{row.name}</td>
-          <td className="iv-pr-num">{quantity(row.amount)} {row.unitText}</td>
-          <td className="iv-pr-num">{row.price === null ? '–' : `${unitPrice(row.price)} per ${perUnit(row.unit)}`}</td>
-          <td className="iv-pr-num">{row.cost === null ? 'No price' : rupees(row.cost)}</td>
-        </tr>)}
-        <tr className="iv-pr-total"><td colSpan={4}>Total, about</td><td className="iv-pr-num">{list.priced > 0 ? rupees(list.total) : 'No price'}</td></tr>
+      <thead>
+        <tr><th className="iv-pr-box" scope="col" aria-label="Bought" /><th scope="col">Item</th><th className="iv-pr-buy" scope="col">Buy</th><th className="iv-pr-cost" scope="col">Rs.</th></tr>
+        {gap}
+      </thead>
+      <tbody>{rows.slice(0, -1).map(line)}</tbody>
+      {/* The last item and the total are one block, so a page never starts with the total alone. */}
+      <tbody className="iv-pr-end">
+        {line(rows[rows.length - 1], rows.length - 1)}
+        {gap}
+        <tr className="iv-pr-total"><th scope="row" colSpan={2}>Total, about</th><td colSpan={2}>{list.priced > 0 ? rupees(list.total) : 'No price'}</td></tr>
       </tbody>
     </table>
     {list.unpriced > 0 && <p className="iv-pr-note">{unpricedText(list.unpriced)}</p>}
-    <p className="iv-pr-foot">Amounts are average use per customer times the expected customers, plus the safety buffer. Based on Kalpana's Hotel menu data. Daily figures are estimates, not recorded sales. Prices are your last prices or guide prices from October 2026. Check before you buy.</p>
-    <p className="iv-pr-foot">Printed on <span ref={printedRef} /></p>
+    <p className="iv-pr-date">Printed <span ref={printedRef} /></p>
   </div>, document.body);
+}
+
+// The logo and the fonts of the printout, so they are there when the print window opens. It never waits long or fails.
+function printAssetsReady(logo) {
+  const fonts = ['700 26pt "Bricolage Grotesque"', '400 11pt "Hanken Grotesk"', '700 11pt "Hanken Grotesk"'];
+  const loading = Promise.allSettled([...fonts.map((font) => document.fonts?.load(font)), logo?.decode?.()]);
+  return Promise.race([loading, new Promise((resolve) => setTimeout(resolve, 2000))]);
 }
 
 // What the trained model expects the kitchen to need, minus what is in stock. Everything comes from the saved plan.
@@ -336,6 +353,8 @@ function BuyView({ planner }) {
   const r2 = Number(savedR2);
   const score = savedR2 !== undefined && savedR2 !== null && Number.isFinite(r2) ? ` and scored R² ${r2.toFixed(2)}` : '';
   const printedRef = useRef(null);
+  const logoRef = useRef(null);
+  const preparing = useRef(false);
   const [downloaded, setDownloaded] = useState(false);
   useEffect(() => { setDownloaded(false); }, [result]);
   useEffect(() => {
@@ -346,9 +365,13 @@ function BuyView({ planner }) {
   // The print rules only apply while the html element has this class. It is removed afterwards, also when printing is cancelled.
   useEffect(() => () => document.documentElement.classList.remove('is-printing-list'), []);
 
-  const printList = () => {
-    if (changed || rows.length === 0) return;
-    if (printedRef.current) printedRef.current.textContent = new Date().toLocaleString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+  const printList = async () => {
+    if (changed || rows.length === 0 || preparing.current) return;
+    preparing.current = true;
+    await printAssetsReady(logoRef.current);
+    preparing.current = false;
+    if (!printedRef.current) return; // the list was closed while the logo and fonts were loading
+    printedRef.current.textContent = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric' });
     const page = document.documentElement;
     const finish = () => { page.classList.remove('is-printing-list'); window.removeEventListener('afterprint', finish); };
     page.classList.add('is-printing-list');
@@ -387,7 +410,7 @@ function BuyView({ planner }) {
       {changed && <p className="iv-list-hint">Update the plan first.</p>}
       <p className="iv-list-done" role="status">{downloaded ? 'Shopping list downloaded.' : ''}</p>
     </div>}
-    {rows.length > 0 && <PrintList list={list} printedRef={printedRef} />}
+    {rows.length > 0 && <PrintList list={list} printedRef={printedRef} logoRef={logoRef} />}
     {rows.length === 0 ? <p className="iv-plan-none">You have enough of everything the model expects you to need.</p> : <ul className="iv-ml-list">
       {shown.map((item) => {
         const unit = (amount) => unitWord(item.unit, amount);

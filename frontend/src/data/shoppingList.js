@@ -5,7 +5,8 @@ export const quantity = (value) => Number(value).toLocaleString('en-LK', { maxim
 export const isPiece = (unit) => unit === 'piece' || unit === 'pieces';
 export const fieldUnit = (unit) => (isPiece(unit) ? 'pcs' : unit === 'loaf_450g' ? 'loaf' : unit === 'litre' ? 'L' : unit);
 export const unitWord = (unit, amount) => (unit === 'loaf_450g' ? (Number(amount) === 1 ? 'loaf' : 'loaves') : fieldUnit(unit));
-export const rupees = (amount) => `Rs. ${Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 0 })}`;
+export const wholeAmount = (amount) => Number(amount).toLocaleString('en-LK', { maximumFractionDigits: 0 });
+export const rupees = (amount) => `Rs. ${wholeAmount(amount)}`;
 // From Rs. 100 up the price per unit has no decimals, below that two decimals.
 export const unitPrice = (price) => `Rs. ${Number(price).toLocaleString('en-LK', Number(price) >= 100 ? { maximumFractionDigits: 0 } : { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const perUnit = (unit) => (unit === 'loaf_450g' ? 'loaf' : isPiece(unit) ? 'piece' : unit);
@@ -16,7 +17,7 @@ const round2 = (value) => Math.round(Number(value) * 100) / 100;
 const dateOf = (iso, options) => new Date(`${iso}T00:00:00`).toLocaleDateString('en-GB', options);
 export const longDate = (iso) => dateOf(iso, { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }).replace(',', '');
 
-// Said on the buying list and on the printed page.
+// Said on the buying list.
 export const bufferLine = (percent) => (percent > 0 ? `Includes a ${percent}% safety buffer.` : 'No safety buffer.');
 
 // What the saved plan used, for example "100 customers, sunny, normal day, 10% safety buffer".

@@ -457,29 +457,43 @@ body:has(.iv-shell) { background: #fff; }
 
 /* The printed shopping list. The block is hidden on screen; it only shows while the list is being printed. */
 .iv-print-host { display: none; }
-@page shopping { size: A4; margin: 14mm 14mm 16mm; }
+/* No page margin, so the browser adds no date, title or address lines. The space is inside the block. */
+@page shopping { size: A4 portrait; margin: 0; }
 @media print {
   html.is-printing-list body > *:not(.iv-print-host) { display: none !important; }
-  html.is-printing-list, html.is-printing-list body { min-width: 0 !important; margin: 0 !important; background: #fff !important; }
-  html.is-printing-list .iv-print-host { display: block; page: shopping; color: #000; background: #fff; font: 11pt / 1.4 Arial, Helvetica, sans-serif; }
-  .iv-print-host h1 { margin: 0 0 2mm; font: 700 20pt / 1.2 Arial, Helvetica, sans-serif; }
-  .iv-print-host p { margin: 0 0 1mm; font-size: 11pt; }
-  .iv-print-host .iv-pr-restaurant { font-size: 14pt; font-weight: 700; }
-  .iv-print-host .iv-pr-date { font-size: 12pt; }
-  .iv-print-host .iv-pr-used { margin-bottom: 5mm; }
-  .iv-print-host table { width: 100%; border-collapse: collapse; font-size: 11pt; }
+  html.is-printing-list, html.is-printing-list body { min-width: 0 !important; min-height: 0 !important; height: auto !important; margin: 0 !important; padding: 0 !important; background: #fff !important; }
+  html.is-printing-list .iv-print-host { display: block; page: shopping; box-sizing: border-box; padding: 10mm 12.5mm 6mm; box-decoration-break: clone; -webkit-box-decoration-break: clone; color: #10231a; background: #fff; font: 400 11pt / 1.25 'Hanken Grotesk', Arial, sans-serif; }
+  .iv-print-host, .iv-print-host * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+  .iv-print-host h1, .iv-print-host p { margin: 0; }
+  .iv-print-host .iv-pr-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 6mm; min-height: 21mm; }
+  .iv-print-host .iv-pr-head h1 { font: 700 26pt / 1.1 'Bricolage Grotesque', Arial, sans-serif; letter-spacing: -.01em; color: #10231a; }
+  .iv-print-host .iv-pr-head p { margin-top: 1.5mm; font-size: 12.5pt; }
+  .iv-print-host .iv-pr-brand { display: flex; flex: 0 0 auto; align-items: center; gap: 2.5mm; margin-top: 3.5mm; font: 700 14pt / 1 'Bricolage Grotesque', Arial, sans-serif; }
+  .iv-print-host .iv-pr-brand img { width: 7.5mm; height: 7.5mm; }
+  .iv-print-host table { width: 100%; table-layout: auto; border-collapse: separate; border-spacing: 0; }
   .iv-print-host thead { display: table-header-group; }
-  .iv-print-host tr { break-inside: avoid; page-break-inside: avoid; }
-  .iv-print-host th, .iv-print-host td { font-size: 11pt; line-height: 1.35; color: #000; background: none; text-transform: none; letter-spacing: 0; }
-  .iv-print-host th { padding: 1.8mm 2mm; border-bottom: 0.75pt solid #555; text-align: left; font-weight: 700; }
-  .iv-print-host td { padding: 2mm 2mm; border-bottom: 0.5pt solid #bbb; vertical-align: middle; }
-  .iv-print-host .iv-pr-num { text-align: right; white-space: nowrap; }
-  .iv-print-host .iv-pr-box { width: 9mm; padding-right: 0; }
-  .iv-print-host .iv-pr-square { display: inline-block; width: 4.5mm; height: 4.5mm; border: 0.8pt solid #000; vertical-align: middle; }
-  .iv-print-host .iv-pr-total td { border-top: 0.75pt solid #555; border-bottom: 0; font-weight: 700; }
-  .iv-print-host .iv-pr-note { margin-top: 3mm; }
-  .iv-print-host .iv-pr-foot { margin-top: 5mm; color: #000; }
-  .iv-print-host .iv-pr-foot + .iv-pr-foot { margin-top: 1mm; }
+  .iv-print-host tr, .iv-print-host .iv-pr-end { break-inside: avoid; page-break-inside: avoid; }
+  .iv-print-host th, .iv-print-host td { padding: 0; border: 0; background: none; color: inherit; font-size: 11pt; line-height: 1.25; letter-spacing: 0; text-transform: none; text-align: left; vertical-align: middle; }
+  .iv-print-host thead th { height: 9.5mm; background: #143a2a; color: #fff; font-weight: 700; }
+  .iv-print-host thead th:first-child { border-radius: 3mm 0 0 3mm; }
+  .iv-print-host thead th:last-child { border-radius: 0 3mm 3mm 0; }
+  .iv-print-host .iv-pr-gap td { height: 1.4mm; line-height: 0; font-size: 0; }
+  .iv-print-host .iv-pr-row td { height: 7.6mm; }
+  .iv-print-host.is-tight .iv-pr-row td { height: 6.9mm; }
+  .iv-print-host .iv-pr-row.is-alt td { background: #f2f5f3; }
+  .iv-print-host .iv-pr-box { width: 13.2mm; }
+  .iv-print-host .iv-pr-square { display: block; box-sizing: border-box; width: 4.2mm; height: 4.2mm; margin-left: 3.7mm; border: 1pt solid #2a7a4f; border-radius: 1.2mm; background: #fff; }
+  .iv-print-host .iv-pr-buy { text-align: right; white-space: nowrap; }
+  .iv-print-host .iv-pr-row .iv-pr-buy { font-weight: 700; }
+  .iv-print-host .iv-pr-cost { width: 32.8mm; padding-right: 3.7mm; text-align: right; white-space: nowrap; }
+  .iv-print-host .iv-pr-total th, .iv-print-host .iv-pr-total td { height: 11.5mm; background: #f2b632; font-weight: 700; }
+  .iv-print-host .iv-pr-total th { padding-left: 13.2mm; border-radius: 3mm 0 0 3mm; font-size: 12pt; }
+  .iv-print-host .iv-pr-total td { padding-right: 3.7mm; border-radius: 0 3mm 3mm 0; text-align: right; white-space: nowrap; font: 700 18pt / 1.1 'Bricolage Grotesque', Arial, sans-serif; }
+  /* Paint over the hairline that shows between two cells of one bar. */
+  .iv-print-host thead th:not(:last-child) { box-shadow: 1px 0 0 #143a2a; }
+  .iv-print-host .iv-pr-total th { box-shadow: 1px 0 0 #f2b632; }
+  .iv-print-host .iv-pr-note { margin-top: 2mm; font-size: 9pt; }
+  .iv-print-host .iv-pr-date { margin-top: 3mm; text-align: right; font-size: 9pt; color: #56675d; }
 }
 .iv-ml-list { margin-top: 14px; }
 .iv-ml-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 13px 0; border-top: 1px solid var(--iv-line); }
