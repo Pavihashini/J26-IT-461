@@ -1,4 +1,5 @@
 import React from 'react';
+import { countsAsHoliday, hasHolidayList, holidayName } from '../data/holidays.js';
 import { isoDaysFromNow, todayISO } from '../data/mockData.js';
 
 // Short lines under the Date and Weather fields: what was filled in automatically, and the way back to it.
@@ -14,4 +15,11 @@ export function WeatherNote({ weather, date, value, linkClass }) {
   if (source === 'own') return <>Your choice. <button type="button" className={linkClass} onClick={weather.useForecast}>Use the forecast</button></>;
   if (source === 'none') return <>No forecast for this day yet. Using {value}, or choose one.</>;
   return <>Could not get the forecast. Using {value}, or choose one. <button type="button" className={linkClass} onClick={weather.retry}>Try again</button></>;
+}
+
+export function HolidayNote({ holiday, date, linkClass }) {
+  const name = holidayName(date);
+  if (holiday.isOwn(date)) return <>{name ? `${name}. ` : ''}Your choice. <button type="button" className={linkClass} onClick={() => holiday.useCalendar(date)}>Use the calendar</button></>;
+  if (name) return <>{name}, {countsAsHoliday(date) ? 'set automatically.' : 'planned as a normal day.'}</>;
+  return hasHolidayList(date) ? <>No holiday on this day.</> : <>No holiday list for this year yet.</>;
 }

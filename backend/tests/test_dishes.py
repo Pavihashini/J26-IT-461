@@ -140,6 +140,30 @@ class DishNumbersTest(DishApiTest):
                 self.assertEqual(first, second)
                 self.assertEqual(second["effects"]["holiday"], 1)
 
+    def several(self, value, **extra):
+        return self.client.get("/api/forecast/dishes", params={"restaurant_name": COLOMBO, "start_date": "2027-04-12", "holiday_dates": value, **extra})
+
+    def test_several_holiday_dates_in_one_request(self) -> None:
+        plain = self.days(start="2027-04-12")
+        response = self.several("2027-04-13,2027-04-14")
+        self.assertEqual(response.status_code, 200, response.text)
+        for first, second in zip(plain, response.json()["days"]):
+            if second["date"] in ("2027-04-13", "2027-04-14"):
+                self.assertGreater(second["effects"]["holiday"], 1)
+                self.assertGreater(self.orders(second), self.orders(first))
+            else:
+                self.assertEqual(first, second)
+
+    def test_holiday_dates_replace_holiday_date(self) -> None:
+        response = self.several("", holiday_date="2027-04-13")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["days"], self.days(start="2027-04-12"))
+        self.assertIsNone(response.json()["holiday_date"])
+
+    def test_wrong_holiday_date_is_rejected(self) -> None:
+        for value in ("tomorrow", "2027-04-31", "2027-04-13,", "2027-04-13,x"):
+            self.assertEqual(self.several(value).status_code, 422, value)
+
     def test_weather_counts_for_every_day(self) -> None:
         sunny, rainy = self.days(), self.days(weather="Rainy")
         self.assertTrue(all(self.orders(a) > self.orders(b) for a, b in zip(sunny, rainy)))

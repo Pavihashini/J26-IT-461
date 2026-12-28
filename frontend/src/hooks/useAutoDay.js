@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { isoDaysFromNow, todayISO } from '../data/mockData.js';
+import { countsAsHoliday } from '../data/holidays.js';
 import { fetchWeatherForecast } from '../services/api.js';
 
 const MINUTE = 60 * 1000;
@@ -62,5 +63,16 @@ export function useWeather(restaurant, enabled, fallback) {
     choose: setOwn,
     useForecast: () => setOwn(null),
     retry: () => setAttempt((value) => value + 1),
+  };
+}
+
+// Holiday or not, for each day: the user's own choice for that day, else the calendar. Every day keeps its own choice.
+export function useHoliday() {
+  const [own, setOwn] = useState({});
+  return {
+    isOwn: (date) => date in own,
+    isHoliday: (date) => own[date] ?? countsAsHoliday(date),
+    choose: (date, value) => setOwn((last) => ({ ...last, [date]: value })),
+    useCalendar: (date) => setOwn((last) => { const next = { ...last }; delete next[date]; return next; }),
   };
 }

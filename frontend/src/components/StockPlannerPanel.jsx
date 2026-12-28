@@ -6,8 +6,8 @@ import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '.
 import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
 import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText, wholeAmount } from '../data/shoppingList.js';
 import { MARKET_PRICES } from '../data/marketPrices.js';
-import { DateNote, WeatherNote } from './AutoNotes.jsx';
-import { useWeather } from '../hooks/useAutoDay.js';
+import { DateNote, HolidayNote, WeatherNote } from './AutoNotes.jsx';
+import { useHoliday, useWeather } from '../hooks/useAutoDay.js';
 
 
 // Friendly names and units are for the screen only; the API always gets the original ingredient names.
@@ -39,7 +39,9 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const [optionsError, setOptionsError] = useState('');
   const [optionsLoading, setOptionsLoading] = useState(false);
   const [restaurant, setRestaurant] = useState('');
-  const [isHoliday, setIsHoliday] = useState(false);
+  const holiday = useHoliday(); // the user's choice for a day, else the calendar
+  const isHoliday = holiday.isHoliday(selectedDate);
+  const setIsHoliday = (value) => holiday.choose(selectedDate, value);
   const [buffer, setBuffer] = useState(10);
   const [customers, setCustomers] = useState('');
   const [customerMode, setCustomerMode] = useState('auto');
@@ -169,7 +171,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const clearAll = () => setTyped(Object.fromEntries((options?.ingredients ?? []).map((item) => [item.name, ''])));
   const hasTyped = Object.keys(typed).length > 0;
   const hasAmounts = Object.values(stock).some((value) => value !== '');
-  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, buffer, setBuffer, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather: sky.choose, sky, weatherLoading, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
+  return { options, optionsError, optionsLoading, loadOptions, restaurant, setRestaurant, isHoliday, setIsHoliday, holiday, buffer, setBuffer, customers, setCustomers: typeCustomers, customerMode, suggestion, usePrediction, customersOk, date: selectedDate, setDate, validDate, weather, setWeather: sky.choose, sky, weatherLoading, canRun, view, setView, showAllBuy, toggleAllBuy: () => setShowAllBuy((open) => !open), stock, typed, fromStock, stockError, setAmount, useMyStock, clearAll, hasTyped, hasAmounts, query, setQuery, result, loading, error, changed, update };
 }
 
 /* ------------------------------------------------------------------ hero */
@@ -192,6 +194,7 @@ export function PlanHero({ planner, onUpdate }) {
       <label className="iv-plan-holiday"><input type="checkbox" checked={planner.isHoliday} onChange={(event) => planner.setIsHoliday(event.target.checked)} /><span>Holiday or festival</span></label>
       <button type="button" className="iv-btn is-yellow iv-plan-go" onClick={onUpdate} disabled={planner.loading || !planner.canRun}>{planner.loading ? 'Updating…' : 'Update plan'}</button>
     </div>}
+    {options && <p className="iv-plan-note" aria-live="polite"><HolidayNote holiday={planner.holiday} date={planner.date} linkClass="iv-plan-note-link" /></p>}
     {!options && optionsLoading && !optionsError && <p className="iv-plan-wait" role="status"><Loader2 size={16} className="spin" aria-hidden="true" /> Loading ingredients…</p>}
   </div>;
 }

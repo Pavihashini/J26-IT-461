@@ -121,6 +121,7 @@
 .fc-day.is-on { background: var(--fc-yellow); color: var(--fc-ink); }
 .fc-day-sky { position: absolute; top: 10px; right: 10px; opacity: .88; }
 .fc-day-name { font-size: 14.5px; font-weight: 700; line-height: 1.2; }
+.fc-day-star { margin-left: 5px; vertical-align: -1px; }
 .fc-day-date { font-size: 14.5px; line-height: 1.25; opacity: .88; }
 .fc-day-total { margin-top: auto; font: 700 30px/1 var(--fc-display); letter-spacing: -.01em; }
 

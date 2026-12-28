@@ -151,12 +151,13 @@ def forecast_dishes(
     holiday_date: date | None = None,
     days: int = Query(default=7, ge=1, le=14),
     daily_weather: str | None = None,
+    holiday_dates: str | None = None,
 ) -> DishForecastResponse:
     """Portions of the five menu groups (Poisson Regression) and of the 18 dishes (a fixed split), for several days.
 
     The weather counts for every day; daily_weather (one value per day, separated by commas) replaces it.
-    The holiday counts only on holiday_date. Only the group forecast is
-    machine learning; the split into dishes and the biryani numbers are sample assumptions.
+    A holiday counts only on its own day: the days in holiday_dates (separated by commas, empty for none), else
+    holiday_date. Only the group forecast is machine learning; the split into dishes and the biryani numbers are sample assumptions.
     """
     try:
         dish_model.load()
@@ -171,14 +172,21 @@ def forecast_dishes(
         raise HTTPException(status_code=422, detail="Give one weather value for each day.")
     if any(value not in dish_model.weather_options() for value in per_day):
         raise HTTPException(status_code=422, detail="Unknown weather value.")
+    if holiday_dates is None:
+        holidays = {holiday_date}
+    else:
+        try:
+            holidays = {date.fromisoformat(value) for value in holiday_dates.split(",") if holiday_dates}
+        except ValueError as error:
+            raise HTTPException(status_code=422, detail="Unknown holiday date.") from error
     dates = [start_date + timedelta(days=offset) for offset in range(days)]
     return DishForecastResponse(
         restaurant_name=restaurant_name,
         weather=weather if daily_weather is None else daily_weather,
-        holiday_date=holiday_date,
+        holiday_date=holiday_date if holiday_dates is None else None,
         suggested_buffer_percent=dish_model.SUGGESTED_BUFFER_PERCENT,
         shares_note=dish_model.note(),
-        days=[{**dish_model.day_forecast(restaurant_name, day, value, day == holiday_date), "weather": value} for day, value in zip(dates, per_day)],
+        days=[{**dish_model.day_forecast(restaurant_name, day, value, day in holidays), "weather": value} for day, value in zip(dates, per_day)],
         metrics=dish_model.metrics(),
     )
 

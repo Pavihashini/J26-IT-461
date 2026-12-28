@@ -104,8 +104,8 @@ The backend exposes several API routes for forecasting and planning:
 - `POST /api/forecast/consumption`  
   Calculates ingredient use for a selected restaurant, date and number of customers. Each ingredient comes back with `predicted_qty` and the likely use before any safety buffer (`low_qty`, `high_qty`).
 
-- `GET /api/forecast/dishes?restaurant_name=...&start_date=...&weather=...&holiday_date=...&days=7`
-  Admin only. Returns, for 1 to 14 days, the portions of the five menu groups (`predicted`, likely `low` and `high`), the portions of the 18 dishes (`expected` and `suggested`), and the effects (weekday, weather, holiday, season) as factors against an average day. The weather counts for every day; the holiday counts only on `holiday_date`. Also returns `metrics` (`dish_metrics.json`, or `null` if missing). An unknown restaurant or weather gives 422; a missing or broken model file gives 503.
+- `GET /api/forecast/dishes?restaurant_name=...&start_date=...&weather=...&holiday_dates=...&days=7`
+  Admin only. Returns, for 1 to 14 days, the portions of the five menu groups (`predicted`, likely `low` and `high`), the portions of the 18 dishes (`expected` and `suggested`), and the effects (weekday, weather, holiday, season) as factors against an average day. The weather counts for every day; `daily_weather` (one value per day, separated by commas) replaces `weather`. A holiday counts only on its own day: the dates in `holiday_dates` (separated by commas, empty for none), which replace the single `holiday_date`. A wrong date gives 422. Also returns `metrics` (`dish_metrics.json`, or `null` if missing). An unknown restaurant or weather gives 422; a missing or broken model file gives 503.
 
 - `POST /api/forecast/stock-plan`  
   Calculates the ingredient stock required and shows how much should be purchased to meet expected demand.
