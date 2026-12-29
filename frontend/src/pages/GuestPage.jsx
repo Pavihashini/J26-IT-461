@@ -1,43 +1,47 @@
 import React, { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import BrandMark from '../components/BrandMark.jsx';
-import { initialSurplusListings } from '../data/mockData.js';
+import { categoryOf, clockTime, countdown, imageOf, portionText, rs, secondsUntil } from '../data/auctions.js';
+import useAuctionFeed from '../hooks/useAuctionFeed.js';
+import { fetchPublicAuctions } from '../services/api.js';
 import { Plate } from './HomePage.jsx';
 import './GuestPage.css';
 
-const AUCTION_SECONDS = 600;
 const URGENT_SECONDS = 200;
 
-const openMeals = initialSurplusListings.filter((listing) => listing.status === 'open');
-const categories = [...new Set(openMeals.map((listing) => listing.category))];
-
-const formatTime = (seconds) => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-const formatRs = (amount) => `Rs. ${amount.toLocaleString('en-US')}`;
-const priceOf = (listing) => (listing.highestBid > 0 ? listing.highestBid : listing.referencePrice);
-const ringOf = (listing) => Math.min(1, Math.max(0, listing.remainingSeconds / AUCTION_SECONDS));
-const isUrgent = (listing) => listing.remainingSeconds < URGENT_SECONDS;
+const isLive = (listing) => listing.state === 'live';
+const priceOf = (listing) => listing.highest_bid ?? listing.starting_price;
+const endOf = (listing) => new Date(isLive(listing) ? listing.closes_at : listing.opens_at).getTime();
 
 const SORTS = {
-  closing: { label: 'Closing first', compare: (a, b) => a.remainingSeconds - b.remainingSeconds },
+  closing: { label: 'Closing first', compare: (a, b) => isLive(b) - isLive(a) || endOf(a) - endOf(b) },
   lowest: { label: 'Lowest price', compare: (a, b) => priceOf(a) - priceOf(b) },
   highest: { label: 'Highest price', compare: (a, b) => priceOf(b) - priceOf(a) },
 };
 
 function PriceText({ listing }) {
-  return listing.highestBid > 0
-    ? <>Highest bid <b>{formatRs(listing.highestBid)}</b></>
-    : <>Starts at <b>{formatRs(listing.referencePrice)}</b></>;
+  return listing.highest_bid !== null
+    ? <>Highest bid <b>{rs(listing.highest_bid)}</b></>
+    : <>Starts at <b>{rs(listing.starting_price)}</b></>;
 }
 
 export default function GuestPage({ onNavigate }) {
-  const [category, setCategory] = useState('All');
+  const { data, error, now } = useAuctionFeed(fetchPublicAuctions, { live: false }); // guests have no sign-in for the live connection
+  const [chosenCategory, setCategory] = useState('All');
   const [sort, setSort] = useState('closing');
 
-  const featured = openMeals.find((listing) => listing.dishId === 'chicken-biryani') || openMeals[0];
-  const shown = (category === 'All' ? openMeals : openMeals.filter((listing) => listing.category === category))
-    .map((listing, index) => ({ listing, index }))
-    .sort((a, b) => SORTS[sort].compare(a.listing, b.listing) || a.index - b.index)
-    .map(({ listing }) => listing);
+  const openMeals = data?.listings ?? [];
+  const categories = [...new Set(openMeals.map((listing) => categoryOf(listing.item_name)))];
+  const category = categories.includes(chosenCategory) ? chosenCategory : 'All'; // its last meal may have closed
+  const left = (listing) => secondsUntil(endOf(listing), now);
+  const isUrgent = (listing) => isLive(listing) && left(listing) < URGENT_SECONDS;
+  const timeText = (listing) => (isLive(listing) ? `${countdown(left(listing))} left` : `opens ${clockTime(listing.opens_at)}`);
+  const ringOf = (listing) => (isLive(listing) ? Math.min(1, Math.max(0, (new Date(listing.closes_at) - now) / (new Date(listing.closes_at) - new Date(listing.opens_at)))) : 1);
+
+  const shown = openMeals
+    .filter((listing) => category === 'All' || categoryOf(listing.item_name) === category)
+    .sort((a, b) => SORTS[sort].compare(a, b) || a.id - b.id);
+  const featured = [...openMeals].sort(SORTS.closing.compare)[0];
 
   return <div className="gp-page">
     <section className="gp-hero">
@@ -58,11 +62,11 @@ export default function GuestPage({ onNavigate }) {
       </div>
 
       {featured && <div className="gp-hero-visual">
-        <Plate className="gp-hero-plate" src={featured.image} alt="" size={600} ring={ringOf(featured)} thickness={14} gap={24} color="#f2b632" track="#2b5b46" />
+        <Plate className="gp-hero-plate" src={imageOf(featured.item_name)} alt="" size={600} ring={ringOf(featured)} thickness={14} gap={24} color="#f2b632" track="#2b5b46" />
         <div className="gp-float">
-          <span className="gp-float-name">{featured.name}</span>
-          <strong>{formatRs(priceOf(featured))}</strong>
-          <span className="gp-float-note">{featured.highestBid > 0 ? 'Highest bid' : 'Starting price'}, {formatTime(featured.remainingSeconds)} left</span>
+          <span className="gp-float-name">{featured.item_name}</span>
+          <strong>{rs(priceOf(featured))}</strong>
+          <span className="gp-float-note">{featured.highest_bid !== null ? 'Highest bid' : 'Starting price'}, {timeText(featured)}</span>
         </div>
       </div>}
     </section>
@@ -87,21 +91,21 @@ export default function GuestPage({ onNavigate }) {
 
         <ul className="gp-meals">
           {shown.map((listing) => <li key={listing.id}>
-            <button type="button" className="gp-meal" onClick={() => onNavigate('user-login')} aria-label={`${listing.name}, ${listing.highestBid > 0 ? 'highest bid' : 'starts at'} ${formatRs(priceOf(listing))}, ${formatTime(listing.remainingSeconds)} left. Sign in to bid`}>
-              <Plate className="gp-meal-plate" src={listing.image} alt="" size={320} ring={ringOf(listing)} thickness={8} gap={8} color={isUrgent(listing) ? '#c43a2c' : '#2a7a4f'} />
+            <button type="button" className="gp-meal" onClick={() => onNavigate('user-login')} aria-label={`${listing.item_name}, ${listing.highest_bid !== null ? 'highest bid' : 'starts at'} ${rs(priceOf(listing))}, ${timeText(listing)}. Sign in to bid`}>
+              <Plate className="gp-meal-plate" src={imageOf(listing.item_name)} alt="" size={320} ring={ringOf(listing)} thickness={8} gap={8} color={isUrgent(listing) ? '#c43a2c' : '#2a7a4f'} />
               <span className="gp-meal-line">
-                <span className="gp-meal-name">{listing.name}</span>
-                <span className={`gp-meal-time ${isUrgent(listing) ? 'is-urgent' : ''}`}>{formatTime(listing.remainingSeconds)}</span>
+                <span className="gp-meal-name">{listing.item_name}</span>
+                <span className={`gp-meal-time ${isUrgent(listing) ? 'is-urgent' : ''}`}>{isLive(listing) ? countdown(left(listing)) : clockTime(listing.opens_at)}</span>
               </span>
               <span className="gp-meal-line gp-meal-sub">
-                <span>{listing.quantity}</span>
+                <span>{portionText(listing.portions)}</span>
                 <span><PriceText listing={listing} /></span>
               </span>
             </button>
           </li>)}
         </ul>
 
-        <p className="gp-note">Meals, prices and times on this page are sample data.</p>
+        {shown.length === 0 && <p className="gp-note" role="status">{error ? 'The meals could not be loaded. Please try again in a moment.' : data ? 'No meals are up for bidding right now. New ones usually open at 9:00 PM.' : 'Loading meals…'}</p>}
       </div>
     </main>
   </div>;

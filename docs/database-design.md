@@ -353,6 +353,12 @@ until the product requires historical risk-result reporting.
 
 ### 3.13 `surplus_listings`
 
+> **As built (migration 0002).** `surplus_listings` and `surplus_bids` follow this design with a few changes.
+> The bid table is named `surplus_bids`, because the database already had an older table named `bids`.
+> Bids belong to a signed-in user (`user_id`) instead of a text reference. Prices are for the whole pack
+> (`reference_price`, `starting_price`, `maximum_price`). `status` is not stored: it follows from the times,
+> the bids and `won_at`, `cancelled_at` and `collected_at`. See `backend/app/models/auction.py`.
+
 Stores surplus food offered through a time-limited bidding window.
 
 | Column | PostgreSQL type | Null? | Key/default | Description |
