@@ -225,12 +225,65 @@ Meals that would be wasted are sold in a short, timed auction. The highest bid w
 | `GET /api/auctions`, `POST /{id}/bids` | customers | meals with bids; place a bid |
 | `GET /manage`, `POST /manage` | admin | all listings of 30 days and the summary; offer a meal |
 | `GET /manage/suggestions` | admin | dishes that use stock at risk |
+| `POST /manage/price-advice` | admin | AI starting price for a meal that is not saved yet |
 | `POST /manage/{id}/cancel`, `POST /manage/{id}/collected` | admin | cancel; paid and collected |
 | `WS /live` | signed in | says "changed", then the page loads the data again |
 
 Files: `backend/app/services/auctions.py` (rules), `backend/app/api/routes/auctions.py`, `backend/app/models/auction.py`, migration `0002_surplus_auctions.py` (tables `surplus_listings` and `surplus_bids`), `frontend/src/pages/SurplusAdminPage.jsx`, `SurplusBiddingPage.jsx`, `frontend/src/hooks/useAuctionFeed.js`.
 
-There is no online payment and no AI price recommendation yet. Listings and bids are kept with their times and prices so that such a model could be trained later.
+There is no online payment.
+
+### AI starting price
+
+When the admin adds a meal, the AI compares ten starting prices (20% to 65% of the normal price) and suggests one. The admin decides: the usual 20% stays until **Use** is pressed. `POST /api/auctions/manage/price-advice` gives the advice and saves nothing. No database change is needed.
+
+**There are no real bids behind it yet.** All 96,000 training auctions were made by a computer simulation. The assumptions are at the top of `backend/train_price_model.py`; none was measured. The results test the method and do not prove real-world accuracy.
+
+How a price is chosen:
+1. One Gradient Boosting model gives the chance that the meal is sold at that price. A second one gives the likely winning bid if it is sold.
+2. Expected recovery = chance x winning bid. The highest one wins.
+3. A price is only allowed if it lowers the chance of selling by at most 3 points compared with 20%, because an unsold meal is wasted food.
+
+Inputs, all known before the auction opens: starting price, portions, price of a portion, bidding time, collection time, opening hour, weekend, menu group, and from the last 10 finished auctions the average number of bidders, starting price and winning bid (once 3 have finished; auctions under 5 minutes are ignored as tests).
+
+Sold or not sold, on 12,000 simulated auctions of 100 restaurants that were not used in training (73.4% sold):
+
+| Method | Accuracy | Precision | Recall | F1 | ROC-AUC | Brier |
+|---|---|---|---|---|---|---|
+| Logistic Regression | 0.795 | 0.824 | 0.916 | 0.868 | 0.825 | 0.1415 |
+| Decision Tree | 0.789 | 0.821 | 0.912 | 0.864 | 0.803 | 0.1482 |
+| Random Forest | 0.800 | 0.826 | 0.923 | 0.872 | 0.840 | 0.1370 |
+| Gradient Boosting (used) | 0.805 | 0.836 | 0.913 | 0.873 | 0.850 | 0.1332 |
+
+The research design names Random Forest as the candidate. Gradient Boosting was more accurate here, and it can be told that a higher starting price never raises the chance of a sale.
+
+What each way of choosing the starting price earned, with the same simulated customers for all:
+
+| Starting price | Meals sold | Recovered (share of normal price) | Rs. per listing |
+|---|---|---|---|
+| Always 20% (before) | 93.1% | 40.7% | 1,341 |
+| Always 25% (best simple rule) | 91.5% | 41.1% | 1,364 |
+| **AI (used in the app)** | 91.2% | 41.1% | 1,358 |
+| AI, may lower the chance by 5 points | 89.8% | 41.2% | 1,366 |
+| AI, money only, no limit | 84.9% | 41.1% | 1,363 |
+| Random Forest, same limit | 89.8% | 41.4% | 1,372 |
+
+So in the simulation the AI earns slightly more than 20%, sells slightly fewer meals, and is no better than a simple fixed 25%. The answer also depends on the assumptions:
+
+| If | Recovered, AI minus 20% (points, 95% range) | Meals sold, AI minus 20% (points) |
+|---|---|---|
+| As assumed | +0.4 (+0.2 to +0.7) | -1.9 |
+| Half the customers | +1.0 (+0.7 to +1.4) | -4.7 |
+| Twice the customers | -0.1 (-0.2 to +0.0) | -0.5 |
+| Customers pay 10 points less | +0.1 (-0.2 to +0.3) | -4.6 |
+| Everyone stays and bids again | -0.8 (-1.0 to -0.7) | -1.9 |
+| A high start puts off twice as many | -0.7 (-1.0 to -0.3) | -2.8 |
+
+How the simulation was developed: in two earlier versions every customer kept bidding until their own highest price, and the plain 20% start earned as much as or more than the AI. The final version lets some customers bid once and leave (a random share per restaurant), which is an assumption, not a measurement. The row "Everyone stays and bids again" shows the result without it. Whether the AI helps with real customers can only be found in a pilot that uses different starting prices.
+
+**Real data.** No public data set of real surplus food auctions was found. `backend/check_real_auctions.py` checks one idea on 1,972 real eBay auctions: with an opening price under 10% of the category's usual final price, 85% got two or more bids; over 100%, 37%. Adding the opening price raised the ROC-AUC from 0.546 to 0.674. These are not food auctions, and the file holds only auctions that sold.
+
+To train again (about half a minute, no database): `python train_price_model.py` in `backend`. Files: `backend/app/ml/price_model.py` (inputs and choice), `backend/train_price_model.py`, `backend/model/pricing/`.
 
 ## Repository Structure
 

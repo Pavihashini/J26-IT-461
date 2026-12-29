@@ -11,7 +11,7 @@ from app.api.deps import get_current_user, require_admin
 from app.core.security import decode_access_token
 from app.db.session import get_db
 from app.models.user import ROLE_USER, User
-from app.schemas.auction import AdminMarket, BidCreate, DishSuggestion, ListingCancel, ListingCreate, ListingOut, Market, PublicMarket
+from app.schemas.auction import AdminMarket, BidCreate, DishSuggestion, ListingCancel, ListingCreate, ListingOut, Market, PriceAdvice, PriceAdviceRequest, PublicMarket
 from app.services import auctions as service
 from app.services.inventory import get_restaurant
 from app.services.live_updates import live_updates
@@ -78,6 +78,12 @@ def manage(db: DbSession, _: Admin) -> dict:
 @router.get("/manage/suggestions", response_model=list[DishSuggestion])
 def suggestions(db: DbSession, _: Admin) -> list[dict]:
     return service.suggest_dishes(db, get_restaurant(db), _now())
+
+
+@router.post("/manage/price-advice", response_model=PriceAdvice)
+def price_advice(payload: PriceAdviceRequest, db: DbSession, _: Admin) -> dict:
+    """Saves nothing. The admin sees the advice and decides."""
+    return service.advise_price(db, get_restaurant(db), payload, _now())
 
 
 @router.post("/manage", status_code=status.HTTP_201_CREATED)

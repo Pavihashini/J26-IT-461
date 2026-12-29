@@ -16,7 +16,7 @@ from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
 
-from app.ml import waste_risk_model
+from app.ml import price_model, waste_risk_model
 from app.models.auction import SOURCE_AT_RISK, SurplusBid, SurplusListing
 from app.models.inventory import Dish, InventoryBatch, RecipeIngredient, Restaurant
 from app.models.user import User, UserProfile
@@ -29,6 +29,8 @@ MIN_DURATION = timedelta(minutes=1)
 MAX_DURATION = timedelta(hours=6)
 MAX_COLLECTION = timedelta(hours=6)
 CLOCK_SLACK = timedelta(minutes=2)  # an opening time this little in the past counts as "now"
+
+HISTORY_MIN_DURATION = timedelta(minutes=5)  # shorter auctions are only tests, so the price model ignores them
 
 MARKET_KEEPS_ENDED = timedelta(hours=12)
 MARKET_KEEPS_WINS = timedelta(hours=48)
@@ -246,6 +248,79 @@ def mark_collected(db: Session, restaurant: Restaurant, listing_id: int, clock) 
     listing.collected_at = now
     db.flush()
     return listing
+
+
+# ----------------------------------------------------------------- AI starting price
+def _price_history(db: Session, restaurant: Restaurant, now: datetime) -> tuple[int, dict | None]:
+    """What happened in the latest finished auctions. Cancelled ones say nothing about the customers."""
+    listings = db.scalars(
+        select(SurplusListing)
+        .where(
+            SurplusListing.restaurant_id == restaurant.id,
+            SurplusListing.cancelled_at.is_(None),
+            (SurplusListing.closes_at <= now) | SurplusListing.won_at.is_not(None),
+        )
+        .options(selectinload(SurplusListing.bids))
+        .order_by(SurplusListing.closes_at.desc(), SurplusListing.id.desc())
+        .limit(100)
+    )
+    rows = [row for row in listings if row.closes_at - row.opens_at >= HISTORY_MIN_DURATION][: price_model.HISTORY_LISTINGS]
+    if len(rows) < price_model.MIN_HISTORY:
+        return len(rows), None
+    won = [float(top_bid(row).amount / row.reference_price) for row in rows if row.bids]
+    return len(rows), {
+        "recent_bidders": sum(len({bid.user_id for bid in row.bids}) for row in rows) / len(rows),
+        "recent_start_share": sum(float(row.starting_price / row.reference_price) for row in rows) / len(rows),
+        "recent_winning_share": sum(won) / len(won) if won else None,
+    }
+
+
+def advise_price(db: Session, restaurant: Restaurant, payload, now: datetime) -> dict:
+    """The AI's starting price for a listing that is not saved yet. The admin decides whether to use it."""
+    opens = payload.opens_at or now
+    _check_times(opens, payload.closes_at, payload.collect_by, now)
+    opens = max(opens, now)
+    count, history = _price_history(db, restaurant, now)
+    features = price_model.listing_features(
+        name=payload.item_name,
+        portions=payload.portions,
+        price_per_portion=payload.price_per_portion,
+        opens=opens.astimezone(SRI_LANKA),
+        closes=payload.closes_at.astimezone(SRI_LANKA),
+        collect_by=payload.collect_by.astimezone(SRI_LANKA),
+        history=history,
+    )
+    try:
+        advice = price_model.recommend(features)
+    except FileNotFoundError as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
+
+    reference = Decimal(payload.price_per_portion * payload.portions)
+    maximum = _rupees(reference * MAXIMUM_SHARE)
+    lowest = max(1, _rupees(reference * START_SHARE))
+    step = 10 if reference >= 500 else 1
+    options = []
+    for index, option in enumerate(advice["options"]):
+        price = lowest if index == 0 else _rupees(reference * Decimal(str(option["share"])) / step) * step
+        price = min(max(price, lowest), maximum - 1)
+        winning = min(max(_rupees(reference * Decimal(str(option["winning_share"]))), price), maximum)
+        options.append(
+            {
+                "share": option["share"],
+                "price": price,
+                "sale_chance": round(option["sale_chance"], 4),
+                "expected_winning_bid": winning,
+                "expected_recovery": _rupees(Decimal(str(option["sale_chance"])) * winning),
+            }
+        )
+    return {
+        "recommended": options[advice["best"]],
+        "usual": options[0],
+        "options": options,
+        "finished_auctions_used": count if history else 0,
+        "outside_training": advice["outside_training"],
+        "data_note": price_model.DATA_NOTE,
+    }
 
 
 # ----------------------------------------------------------------- views

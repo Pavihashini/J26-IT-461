@@ -1,9 +1,9 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { CheckCircle2, Gavel, LogOut, Plus } from 'lucide-react';
+import { CheckCircle2, Gavel, LogOut, Plus, Sparkles } from 'lucide-react';
 import { MAXIMUM_SHARE, START_SHARE, bidShare, clockTime, countdown, dayAndTime, imageOf, menuDish, portionText, rs, secondsUntil } from '../data/auctions.js';
 import { menuCategories, restaurantMenu } from '../data/restaurantMenu.js';
 import useAuctionFeed from '../hooks/useAuctionFeed.js';
-import { cancelAuction, createAuction, fetchAuctionSuggestions, fetchManagedAuctions, markAuctionCollected } from '../services/api.js';
+import { cancelAuction, createAuction, fetchAuctionSuggestions, fetchManagedAuctions, fetchPriceAdvice, markAuctionCollected } from '../services/api.js';
 import { Plate } from './HomePage.jsx';
 import { Dialog, FormError } from './InventoryRiskPage.jsx';
 import './SurplusAdminPage.css';
@@ -23,6 +23,67 @@ const STATE_TONE = { upcoming: 'medium', live: 'low', won: 'medium', collected: 
 const initialsOf = (name) => String(name || '').split(/\s+/).filter(Boolean).slice(0, 2).map((part) => part[0].toUpperCase()).join('') || 'U';
 const todayAt = (minutes) => { const date = new Date(); date.setHours(0, minutes, 0, 0); return date; };
 const expiryText = (days) => (days === 0 ? 'expires today' : days === 1 ? 'expires tomorrow' : `expires in ${days} days`);
+
+const percent = (share) => `${Math.round(share * 100)}%`;
+const OUTSIDE = { portions: 'number of portions', price_per_portion: 'price', minutes_open: 'bidding time', minutes_to_collect: 'collection time', opening_hour: 'opening hour' };
+
+/* ------------------------------------------------------------ AI starting price */
+function PriceAdvice({ request, chosen, onUse }) {
+  const [state, setState] = useState({ key: '', advice: null, error: '' });
+  const key = JSON.stringify(request);
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      const { when, minutes, collectMinutes, ...listing } = JSON.parse(key);
+      const { opens, closes, collectBy } = biddingTimes(when, minutes, collectMinutes);
+      fetchPriceAdvice({ ...listing, opens_at: opens, closes_at: closes.toISOString(), collect_by: collectBy.toISOString() })
+        .then((advice) => { if (!cancelled) setState({ key, advice, error: '' }); })
+        .catch((failure) => { if (!cancelled) setState({ key, advice: null, error: failure.message }); });
+    }, 350); // wait until the admin stops typing
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [key]);
+
+  if (state.key !== key) return <section className="sa-ai" role="status"><p className="sa-ai-note">Working out a starting price…</p></section>;
+  if (state.error) return <section className="sa-ai"><p className="sa-ai-note">No AI price right now, so the usual 20% is used. ({state.error})</p></section>;
+  const { recommended, usual, options, finished_auctions_used: used, outside_training: outside } = state.advice;
+  const same = recommended.price === usual.price;
+  return <section className="sa-ai" aria-label="AI starting price">
+    <div className="sa-ai-head">
+      <div>
+        <h3><Sparkles size={18} aria-hidden="true" /> AI suggests {rs(recommended.price)}</h3>
+        <p>{same ? 'The usual 20% is the best start for this meal.' : `${percent(recommended.share)} of the normal price, instead of the usual 20%.`}</p>
+      </div>
+      {chosen === recommended.price
+        ? <span className="iv-pill is-low">In use</span>
+        : <button type="button" className="iv-btn is-yellow" onClick={() => onUse(recommended.price)}>Use {rs(recommended.price)}</button>}
+    </div>
+    <table className="sa-ai-table">
+      <thead><tr><th scope="col">Start at</th><th scope="col">Chance to sell</th><th scope="col">Likely final bid</th></tr></thead>
+      <tbody>{(same ? [recommended] : [recommended, usual]).map((option) => <tr key={option.share}><th scope="row">{rs(option.price)} <small>{option === usual || same ? 'usual' : 'AI'}</small></th><td>{percent(option.sale_chance)}</td><td>{rs(option.expected_winning_bid)}</td></tr>)}</tbody>
+    </table>
+    <details>
+      <summary>Compare all prices</summary>
+      <ul className="sa-ai-options">{options.map((option) => <li key={option.share}>
+        <button type="button" aria-pressed={chosen === option.price} onClick={() => onUse(option.price)}>
+          <span>{rs(option.price)}</span>
+          <span className="sa-ai-bar" aria-hidden="true"><i style={{ width: percent(option.sale_chance) }} /></span>
+          <span>{percent(option.sale_chance)} to sell</span>
+        </button>
+      </li>)}</ul>
+    </details>
+    {outside.length > 0 && <p className="sa-ai-note is-warning">This is only a guess. The AI has not learned from auctions with this {outside.map((name) => OUTSIDE[name] || name).join(' or ')}.</p>}
+    <p className="sa-ai-note">Estimates from simulated auctions, not real bids. {used ? `Your last ${used} finished auctions are taken into account.` : 'Your own auctions count once 3 have finished.'}</p>
+  </section>;
+}
+
+function biddingTimes(when, minutes, collectMinutes) {
+  const closes = when === 'evening' ? todayAt(EVENING.closes) : new Date(Date.now() + Number(minutes) * MINUTE);
+  return {
+    opens: when === 'evening' && Date.now() < todayAt(EVENING.opens).getTime() ? todayAt(EVENING.opens).toISOString() : null,
+    closes,
+    collectBy: new Date(closes.getTime() + Number(collectMinutes) * MINUTE),
+  };
+}
 
 /* ------------------------------------------------------------ add a meal */
 function ListingForm({ start, onSaved, onClose }) {
@@ -45,8 +106,7 @@ function ListingForm({ start, onSaved, onClose }) {
   const lowest = Math.max(1, Math.round(pack * START_SHARE));
   const maximum = Math.round(pack * MAXIMUM_SHARE);
   const first = starting === '' ? lowest : Number(starting);
-  const closes = when === 'evening' ? todayAt(EVENING.closes) : new Date(Date.now() + Number(minutes) * MINUTE);
-  const collectBy = new Date(closes.getTime() + Number(collectMinutes) * MINUTE);
+  const { opens, closes, collectBy } = biddingTimes(when, minutes, collectMinutes);
 
   const chooseDish = (event) => {
     setName(event.target.value);
@@ -63,7 +123,6 @@ function ListingForm({ start, onSaved, onClose }) {
     setBusy(true);
     setError('');
     try {
-      const opens = when === 'evening' && Date.now() < todayAt(EVENING.opens).getTime() ? todayAt(EVENING.opens).toISOString() : null;
       await createAuction({
         source: start.source,
         dish_id: start.dishId ?? null,
@@ -106,6 +165,7 @@ function ListingForm({ start, onSaved, onClose }) {
       </select></label>
     </div>
 
+    {valid && <PriceAdvice request={{ item_name: name, portions: count, price_per_portion: Number(price), when, minutes, collectMinutes }} chosen={first} onUse={(value) => { setStarting(String(value)); setError(''); }} />}
     {valid && <dl className="sa-sum">
       <div><dt>Normal price</dt><dd>{rs(pack)}</dd></div>
       <div><dt>Bids from</dt><dd>{rs(first || lowest)}</dd></div>

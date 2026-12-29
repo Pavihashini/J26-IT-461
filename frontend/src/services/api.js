@@ -113,6 +113,7 @@ export const placeAuctionBid = (id, amount) => sendJson(`/api/auctions/${id}/bid
 export const fetchManagedAuctions = () => requestJson('/api/auctions/manage');
 export const fetchAuctionSuggestions = () => requestJson('/api/auctions/manage/suggestions');
 export const createAuction = (payload) => sendJson('/api/auctions/manage', 'POST', payload);
+export const fetchPriceAdvice = (payload) => sendJson('/api/auctions/manage/price-advice', 'POST', payload);
 export const cancelAuction = (id, payload) => sendJson(`/api/auctions/manage/${id}/cancel`, 'POST', payload);
 export const markAuctionCollected = (id) => requestJson(`/api/auctions/manage/${id}/collected`, { method: 'POST' });
 

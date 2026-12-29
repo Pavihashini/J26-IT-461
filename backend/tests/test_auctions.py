@@ -18,6 +18,7 @@ from app.core.security import create_access_token, hash_password
 from app.db.base import Base
 from app.db.session import get_db
 from app.main import app
+from app.ml import price_model
 from app.models.auction import SurplusBid, SurplusListing
 from app.models.inventory import Dish, Ingredient, InventoryBatch, RecipeIngredient, Restaurant
 from app.models.user import ROLE_ADMIN, ROLE_USER, User, UserProfile
@@ -316,6 +317,67 @@ class AuctionApiTest(unittest.TestCase):
         self.assertIsNone(self.seen_by("saman", won))
 
     # live updates
+    # AI starting price
+    def advice(self, who: str = "admin", **changes):
+        body = self.payload(**changes)
+        for key in ("source", "safety_confirmed"):
+            body.pop(key)
+        return self.call(who, "POST", "/manage/price-advice", json=body)
+
+    def test_price_advice_follows_the_auction_rules_and_saves_nothing(self) -> None:
+        self.assertEqual(self.advice("nimal").status_code, 403)
+        for changes in ({}, {"portions": 4, "price_per_portion": 1100}, {"price_per_portion": 10}, {"portions": 100, "item_name": "Wattalapam"}):
+            response = self.advice(**changes)
+            self.assertEqual(response.status_code, 200, response.text)
+            advice = response.json()
+            normal = changes.get("price_per_portion", 1000) * changes.get("portions", 1)
+            chances = [option["sale_chance"] for option in advice["options"]]
+            self.assertEqual(advice["usual"]["price"], round(normal * 0.2))
+            self.assertIn(advice["recommended"], advice["options"])
+            self.assertEqual(chances, sorted(chances, reverse=True))
+            self.assertGreaterEqual(advice["recommended"]["sale_chance"], advice["usual"]["sale_chance"] - 0.0301)
+            for option in advice["options"]:
+                self.assertTrue(normal * 0.2 - 1 <= option["price"] < normal * 0.7, option)
+                self.assertTrue(option["price"] <= option["expected_winning_bid"] <= normal * 0.7 + 1, option)
+            self.assertIn("simulated", advice["data_note"])
+        self.assertEqual(self.call("admin", "GET", "/manage").json()["listings"], [])
+
+    def test_every_advised_price_is_accepted_for_a_listing(self) -> None:
+        for price in (10, 333, 1000):
+            for option in self.advice(price_per_portion=price).json()["options"]:
+                self.create(price_per_portion=price, starting_price=option["price"])
+
+    def test_price_advice_uses_finished_auctions_only(self) -> None:
+        for amount in (300, 500):
+            self.bid("nimal", self.create(), amount)
+        self.bid("nimal", self.create(closes_at=self.now + timedelta(minutes=2)), 300)  # a 2 minute test
+        cancelled = self.create()
+        self.call("admin", "POST", f"/manage/{cancelled}/cancel", json={"reason": "Mistake"})
+        self.now += timedelta(minutes=16)
+        self.assertEqual(self.advice().json()["finished_auctions_used"], 0)
+        self.create()
+        self.assertEqual(self.advice().json()["finished_auctions_used"], 0)  # still open
+        self.now += timedelta(minutes=16)
+        with patch("app.services.auctions.price_model.recommend", wraps=price_model.recommend) as model:
+            self.assertEqual(self.advice().json()["finished_auctions_used"], 3)
+        features = model.call_args.args[0]
+        self.assertAlmostEqual(features["recent_bidders"], 2 / 3)
+        self.assertAlmostEqual(features["recent_start_share"], 0.2)
+        self.assertAlmostEqual(features["recent_winning_share"], 0.4)
+        self.assertAlmostEqual(features["opening_hour"], 21 + 2 / 60)
+
+    def test_price_advice_says_when_it_is_guessing(self) -> None:
+        self.assertEqual(self.advice().json()["outside_training"], [])
+        self.assertEqual(self.advice(portions=50, closes_at=self.now + timedelta(minutes=2)).json()["outside_training"], ["portions", "minutes_open"])
+        self.assertEqual(self.advice(closes_at=self.now - timedelta(minutes=5)).status_code, 422)
+
+    def test_auctions_work_without_the_price_model(self) -> None:
+        price_model.reset_model_cache()
+        self.addCleanup(price_model.reset_model_cache)
+        with patch.object(price_model, "MODEL_PATH", Path("missing.joblib")):
+            self.assertEqual(self.advice().status_code, 503)
+            self.assertEqual(self.managed(self.create())["starting_price"], 200)
+
     def test_open_pages_are_told_about_a_new_bid(self) -> None:
         listing_id = self.create()
         with TestClient(app) as client, client.websocket_connect("/api/auctions/live") as socket:

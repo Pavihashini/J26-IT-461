@@ -22,6 +22,15 @@ class ListingCreate(BaseModel):
     safety_confirmed: Literal[True] = Field(description="Staff checked that the food is safe until collect_by.")
 
 
+class PriceAdviceRequest(BaseModel):
+    item_name: ShortText
+    portions: Annotated[int, Field(ge=1, le=100)]
+    price_per_portion: Annotated[int, Field(ge=10, le=100_000)] = Field(description="Normal menu price, in rupees.")
+    opens_at: AwareDatetime | None = Field(default=None, description="Defaults to now.")
+    closes_at: AwareDatetime
+    collect_by: AwareDatetime
+
+
 class ListingCancel(BaseModel):
     reason: ShortText
     return_stock: bool = Field(default=False, description="Put the ingredients back. Only if the dish was not cooked.")
@@ -134,3 +143,20 @@ class DishSuggestion(BaseModel):
     max_portions: int
     rescued_value: float
     at_risk: list[AtRiskUse]
+
+
+class PriceOption(BaseModel):
+    share: float = Field(description="Starting price as a share of the normal price.")
+    price: int = Field(description="Starting price of the whole pack, in rupees.")
+    sale_chance: float
+    expected_winning_bid: int = Field(description="If the meal is sold.")
+    expected_recovery: int = Field(description="Chance of a sale x expected winning bid.")
+
+
+class PriceAdvice(BaseModel):
+    recommended: PriceOption
+    usual: PriceOption = Field(description="The usual starting price: 20% of the normal price.")
+    options: list[PriceOption]
+    finished_auctions_used: int = Field(description="How many of the restaurant's own auctions were used. 0 until there are 3.")
+    outside_training: list[str] = Field(description="Inputs the training data never covered.")
+    data_note: str
