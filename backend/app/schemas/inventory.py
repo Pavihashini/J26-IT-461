@@ -194,12 +194,26 @@ class CookResult(BaseModel):
     usage: list[CookUsage]
 
 
+class FeatureEffect(BaseModel):
+    feature: str
+    value: float
+    effect: float  # change of the chance, 0.1 means 10 points up
+
+
+class WasteRiskExplanation(BaseModel):
+    """SHAP values: base plus all effects is the batch's probability."""
+
+    base: float
+    effects: list[FeatureEffect]
+
+
 class BatchWasteRisk(BaseModel):
     batch_id: int
     ingredient_id: int
     probability: float | None
     alert: bool
-    reason: str | None
+    reason: str | None  # why there is no probability
+    explanation: WasteRiskExplanation | None = None
 
 
 class WasteRisk(BaseModel):

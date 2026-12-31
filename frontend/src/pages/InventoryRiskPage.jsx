@@ -412,6 +412,56 @@ function whyNoChance(rows) {
   return (reasons.size === 1 && NO_CHANCE_TEXT[rows[0].reason]) || 'The model only checks unexpired stock that expires within 7 days, and no delivery here does.';
 }
 
+const oneDecimal = (value) => Math.round(value * 10) / 10;
+const plural = (count, word) => `${count} ${word}${count === 1 ? '' : 's'}`;
+const shareText = (share) => (share > 0 && share < 0.01 ? 'under 1%' : `${Math.round(share * 100)}%`);
+
+// One plain sentence per model input. It states the fact; the points beside it show how the model used it.
+const REASON_TEXT = {
+  days_to_expiry: (value) => (value === 0 ? 'It expires today' : `It expires in ${plural(value, 'day')}`),
+  batch_age_days: (value) => (value === 0 ? 'It arrived today' : `It arrived ${plural(value, 'day')} ago`),
+  remaining_share: (value) => `${shareText(value)} of the delivery is still left`,
+  days_of_cover: (value) => `It is enough for ${plural(oneDecimal(value), 'day')} of normal use`,
+  cover_ahead_days: (value) => (value === 0 ? 'No other stock has to be used before it' : `Stock for ${plural(oneDecimal(value), 'day')} has to be used before it`),
+  projected_unused_share: (value) => (value === 0 ? 'All of it should be used before it expires' : `About ${shareText(value)} of it may be unused when it expires`),
+  recent_waste_share: (value) => (value === 0 ? 'None of this item was wasted in the last 30 days' : `Waste in the last 30 days was ${shareText(value)} of normal use`),
+  weekend_days_left: (value) => (value === 0 ? 'No weekend day before it expires' : `${plural(value, 'weekend day')} before it expires`),
+};
+const REASONS_SHOWN = 3;
+
+// Turns the SHAP values into rows of whole points that always add up to the chance shown.
+function reasonRows(row) {
+  const { base, effects } = row.explanation;
+  const start = Math.round(base * 100);
+  const end = Math.round(row.probability * 100);
+  const reasons = effects
+    .map((part) => ({ key: part.feature, text: REASON_TEXT[part.feature]?.(part.value), points: Math.round(part.effect * 100), size: Math.abs(part.effect) }))
+    .filter((part) => part.text && part.points !== 0)
+    .sort((a, b) => b.size - a.size)
+    .slice(0, REASONS_SHOWN);
+  const others = end - start - reasons.reduce((sum, part) => sum + part.points, 0);
+  if (others !== 0) reasons.push({ key: 'others', text: 'Everything else', points: others });
+  return { start, reasons };
+}
+
+function AiReasons({ row, batch, several }) {
+  const { start, reasons } = reasonRows(row);
+  const top = Math.max(1, ...reasons.map((part) => Math.abs(part.points)));
+  return <div className="iv-ai-why">
+    <h4>Why the model says this</h4>
+    {several && <p className="iv-ai-which">For the delivery that expires {shortDate(batch.expiry_date)}, which has the highest chance.</p>}
+    <ul>
+      <li className="is-end"><span>Average delivery the model learned from</span><b>{start}%</b></li>
+      {reasons.map((part) => <li key={part.key} className={part.points > 0 ? 'is-up' : 'is-down'}>
+        <span>{part.text}<i aria-hidden="true" style={{ width: `${Math.max(3, (Math.abs(part.points) / top) * 100)}%` }} /></span>
+        <b>{part.points > 0 ? '+' : '\u2212'}{Math.abs(part.points)}<span className="iv-sr"> points</span></b>
+      </li>)}
+      <li className="is-end"><span>This delivery</span><b>{chanceText(row.probability)}</b></li>
+    </ul>
+    <p className="iv-ai-note">Red raises the chance, green lowers it. This shows how the model reasons (SHAP), not a proven cause of waste.</p>
+  </div>;
+}
+
 // ai = { data, failed, byBatch }. data is null while the first load runs or after a failure.
 function AiBox({ item, ai }) {
   const [open, setOpen] = useState(false);
@@ -419,6 +469,7 @@ function AiBox({ item, ai }) {
   const rows = item.batches.map((batch) => byBatch.get(batch.id)).filter(Boolean);
   const scored = rows.filter((row) => row.probability !== null);
   const alert = scored.some((row) => row.alert);
+  const highest = scored.reduce((best, row) => (best && best.probability >= row.probability ? best : row), null);
   const percent = (value) => `${Math.round(value * 100)}%`;
 
   let body;
@@ -426,8 +477,9 @@ function AiBox({ item, ai }) {
   else if (!data || rows.length < item.batches.length) body = <p className="iv-ai-line" role="status">Checking with the AI model…</p>;
   else if (scored.length === 0) body = <p className="iv-ai-line">{whyNoChance(rows)}</p>;
   else body = <>
-    <p className="iv-ai-line"><strong>{chanceText(Math.max(...scored.map((row) => row.probability)))}</strong> chance that some of this stock is wasted</p>
+    <p className="iv-ai-line"><strong>{chanceText(highest.probability)}</strong> chance that some of this stock is wasted</p>
     <p className={`iv-ai-verdict ${alert ? 'is-alert' : 'is-ok'}`}>{alert ? 'At risk of waste' : 'Likely to be used in time'}</p>
+    {highest.explanation && <AiReasons row={highest} batch={item.batches.find((batch) => batch.id === highest.batch_id)} several={scored.length > 1} />}
   </>;
 
   return <section className="iv-ai" aria-label="What the AI model says">

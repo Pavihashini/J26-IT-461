@@ -53,11 +53,11 @@ def list_items(db: DbSession) -> dict:
 
 @router.get("/waste-risk", response_model=WasteRisk)
 def waste_risk(db: DbSession) -> dict:
-    """Read only. The AI chance of waste per batch; the rule score in /items does not use it."""
+    """Read only. The AI chance of waste per batch, with the model's reasons; the rule score in /items does not use it."""
     today = _today()
     overview = service.build_overview(db, service.get_restaurant(db), today)
     try:
-        return waste_risk_model.assess(overview["items"], today)
+        return waste_risk_model.assess(overview["items"], today, with_reasons=True)
     except FileNotFoundError as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, str(error)) from error
 

@@ -10,6 +10,7 @@ The feature list lives here once and is used by both the training script and the
 from __future__ import annotations
 
 import json
+import logging
 from datetime import date, timedelta
 from functools import lru_cache
 from pathlib import Path
@@ -97,19 +98,58 @@ def get_model():
     return joblib.load(MODEL_PATH), json.loads(METRICS_PATH.read_text(encoding="utf-8"))
 
 
+@lru_cache(maxsize=1)
+def get_explainer():
+    """SHAP TreeExplainer for the saved forest, made once. shap is imported here because it takes a few seconds."""
+    import shap
+
+    return shap.TreeExplainer(get_model()[0])
+
+
 def reset_model_cache() -> None:
     get_model.cache_clear()
+    get_explainer.cache_clear()
 
 
-def assess(items: list[dict], today: date) -> dict:
-    """The chance of waste for every batch of the given items."""
+def explain(table: pd.DataFrame) -> list[dict] | None:
+    """How each input moved the model's answer, for every row of the feature table (SHAP values).
+
+    base is the model's average chance over its training rows. base plus all effects is exactly the
+    chance of that row. The effects describe how the model reasons, not what causes waste.
+    Returns None when the reasons cannot be made, so that the chances still work without them.
+    """
+    try:
+        explainer = get_explainer()
+        effects = explainer.shap_values(table)[:, :, 1]  # class 1 = wasted
+        base = float(explainer.expected_value[1])
+    except Exception:  # shap missing or not working with this version
+        logging.getLogger(__name__).warning("The waste model's reasons could not be made.", exc_info=True)
+        return None
+    return [
+        {
+            "base": base,
+            "effects": [
+                {"feature": name, "value": float(value), "effect": float(effect)}
+                for name, value, effect in zip(FEATURE_COLUMNS, values, row)
+            ],
+        }
+        for values, row in zip(table[FEATURE_COLUMNS].to_numpy(), effects)
+    ]
+
+
+def assess(items: list[dict], today: date, *, with_reasons: bool = False) -> dict:
+    """The chance of waste for every batch of the given items, with the model's reasons if asked for."""
     model, metrics = get_model()
     rows = [row for item in items for row in build_features(item, today)]
     scored = [row for row in rows if row["features"] is not None]
     chances: dict[int, float] = {}
+    reasons: dict[int, dict] = {}
     if scored:
         table = pd.DataFrame([row["features"] for row in scored], columns=FEATURE_COLUMNS)
         chances = {row["batch_id"]: float(chance) for row, chance in zip(scored, model.predict_proba(table)[:, 1])}
+        explained = explain(table) if with_reasons else None
+        if explained is not None:
+            reasons = {row["batch_id"]: reason for row, reason in zip(scored, explained)}
 
     limit = float(metrics["alert_limit"])
     forest = metrics["results"]["random_forest"]
@@ -128,6 +168,7 @@ def assess(items: list[dict], today: date) -> dict:
                 "probability": chances.get(row["batch_id"]),
                 "alert": row["batch_id"] in chances and chances[row["batch_id"]] >= limit,
                 "reason": row["reason"],
+                "explanation": reasons.get(row["batch_id"]),
             }
             for row in rows
         ],
