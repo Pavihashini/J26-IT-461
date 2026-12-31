@@ -1,0 +1,135 @@
+{
+  "model": "Poisson Regression",
+  "formula": "portions = base x exp(weekday + weather + holiday + season_sin x sin(a) + season_cos x cos(a) - season_mean), a = 2 pi x day of year / 365.25",
+  "base": {
+    "Anuradhapura Rest House": {
+      "Beverage servings": 58.8326,
+      "Fried rice portions": 17.8421,
+      "Kottu/roti portions": 11.3527,
+      "Rice and curry portions": 47.3739,
+      "Short eats portions": 8.6956
+    },
+    "Badulla Green Cafe": {
+      "Beverage servings": 44.8303,
+      "Fried rice portions": 13.3993,
+      "Kottu/roti portions": 8.526,
+      "Rice and curry portions": 35.5381,
+      "Short eats portions": 6.4225
+    },
+    "Batticaloa Family Restaurant": {
+      "Beverage servings": 64.9307,
+      "Fried rice portions": 19.6514,
+      "Kottu/roti portions": 12.4627,
+      "Rice and curry portions": 51.7027,
+      "Short eats portions": 9.5126
+    },
+    "Colombo City Restaurant": {
+      "Beverage servings": 244.375,
+      "Fried rice portions": 74.8877,
+      "Kottu/roti portions": 48.8208,
+      "Rice and curry portions": 197.1849,
+      "Short eats portions": 37.2759
+    },
+    "Galle Coast Kitchen": {
+      "Beverage servings": 128.9472,
+      "Fried rice portions": 39.984,
+      "Kottu/roti portions": 25.4964,
+      "Rice and curry portions": 103.4943,
+      "Short eats portions": 19.4914
+    },
+    "Hambantota Coastal Hotel": {
+      "Beverage servings": 71.5532,
+      "Fried rice portions": 21.5467,
+      "Kottu/roti portions": 13.9567,
+      "Rice and curry portions": 57.4748,
+      "Short eats portions": 10.6219
+    },
+    "Jaffna Spice House": {
+      "Beverage servings": 84.5593,
+      "Fried rice portions": 25.4459,
+      "Kottu/roti portions": 16.5817,
+      "Rice and curry portions": 67.1454,
+      "Short eats portions": 12.5699
+    },
+    "Kalpana's Hotel": {
+      "Beverage servings": 83.0388,
+      "Fried rice portions": 25.1129,
+      "Kottu/roti portions": 16.0992,
+      "Rice and curry portions": 65.5882,
+      "Short eats portions": 12.3832
+    },
+    "Kandy Hill Foods": {
+      "Beverage servings": 108.5411,
+      "Fried rice portions": 33.2438,
+      "Kottu/roti portions": 21.386,
+      "Rice and curry portions": 87.1061,
+      "Short eats portions": 16.1198
+    },
+    "Kurunegala Family Hotel": {
+      "Beverage servings": 78.1146,
+      "Fried rice portions": 23.692,
+      "Kottu/roti portions": 15.3124,
+      "Rice and curry portions": 62.4976,
+      "Short eats portions": 11.5646
+    },
+    "Matara Southern Kitchen": {
+      "Beverage servings": 90.1575,
+      "Fried rice portions": 27.8047,
+      "Kottu/roti portions": 17.6922,
+      "Rice and curry portions": 72.3921,
+      "Short eats portions": 13.7042
+    },
+    "Negombo Lagoon Restaurant": {
+      "Beverage servings": 157.5994,
+      "Fried rice portions": 48.285,
+      "Kottu/roti portions": 31.2067,
+      "Rice and curry portions": 126.447,
+      "Short eats portions": 23.8223
+    },
+    "Nuwara Eliya Hill Cafe": {
+      "Beverage servings": 44.0537,
+      "Fried rice portions": 13.2409,
+      "Kottu/roti portions": 8.3948,
+      "Rice and curry portions": 35.1796,
+      "Short eats portions": 6.3933
+    },
+    "Ratnapura Food Corner": {
+      "Beverage servings": 58.8276,
+      "Fried rice portions": 17.6508,
+      "Kottu/roti portions": 11.3084,
+      "Rice and curry portions": 46.7564,
+      "Short eats portions": 8.6913
+    },
+    "Trincomalee Harbour Foods": {
+      "Beverage servings": 92.5577,
+      "Fried rice portions": 28.2454,
+      "Kottu/roti portions": 17.9398,
+      "Rice and curry portions": 74.1781,
+      "Short eats portions": 13.9273
+    }
+  },
+  "weekday": {
+    "Friday": -0.035487,
+    "Monday": -0.157823,
+    "Saturday": 0.135119,
+    "Sunday": 0.142057,
+    "Thursday": -0.022932,
+    "Tuesday": -0.03156,
+    "Wednesday": -0.02634
+  },
+  "weather": {
+    "Cloudy": 0.038241,
+    "Rainy": -0.090602,
+    "Sunny": 0.007567
+  },
+  "holiday": 0.173753,
+  "season_sin": 0.026724,
+  "season_cos": 0.07592,
+  "season_mean": -5.2e-05,
+  "range": {
+    "per_portion": 0.09263,
+    "per_square": 0.01409,
+    "low": -1.258,
+    "high": 1.336
+  }
+}

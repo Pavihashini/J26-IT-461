@@ -1,33 +1,30 @@
+import BrandMark from './components/BrandMark.jsx';
 import React, { useEffect, useState } from 'react';
-import { Bell, ChefHat, Leaf, LayoutDashboard, Loader2, LogOut, ShieldAlert, ShoppingBag, Sprout } from 'lucide-react';
+import { Bell, ChefHat, Leaf, LayoutDashboard, Loader2, LogOut, ShieldAlert, ShoppingBag } from 'lucide-react';
 import DemandForecastPage from './pages/DemandForecastPage.jsx';
 import InventoryRiskPage from './pages/InventoryRiskPage.jsx';
 import SurplusBiddingPage from './pages/SurplusBiddingPage.jsx';
+import SurplusAdminPage from './pages/SurplusAdminPage.jsx';
 import AuthPage from './pages/AuthPage.jsx';
+import GuestPage from './pages/GuestPage.jsx';
+import ResetPasswordPage from './pages/ResetPasswordPage.jsx';
 import HomePage from './pages/HomePage.jsx';
 import WelcomeBanner from './components/WelcomeBanner.jsx';
-import { initialDishes, initialWasteRecords, isoDaysFromNow } from './data/mockData.js';
+import { usePlannedDate } from './hooks/useAutoDay.js';
 import { fetchCurrentUser, fetchHealth, getStoredToken, setSessionToken } from './services/api.js';
 
 const navigation = [
   { id: 'forecast', label: 'Demand forecasting', detail: 'Prepare the right quantity', icon: ChefHat, number: '01', roles: ['admin'] },
   { id: 'inventory', label: 'Inventory & waste risk', detail: 'Protect stock value', icon: ShieldAlert, number: '02', roles: ['admin'] },
-  { id: 'surplus', label: 'Surplus bidding', detail: 'Recover value from surplus', icon: ShoppingBag, number: '03', roles: ['user'] },
+  { id: 'surplus', label: 'Surplus bidding', detail: 'Recover value from surplus', icon: ShoppingBag, number: '03', roles: ['admin'] },
 ];
 
 function Dashboard({ user, onLogout }) {
   const allowedNavigation = navigation.filter((item) => item.roles.includes(user.role));
   const [backendStatus, setBackendStatus] = useState('checking');
   const [activeTab, setActiveTab] = useState(allowedNavigation[0]?.id);
-  const initialForecastDate = isoDaysFromNow(1);
-  const [selectedDate, setSelectedDate] = useState(initialForecastDate);
-  const [prepQuantities, setPrepQuantities] = useState(() => {
-    const date = new Date(`${initialForecastDate}T12:00:00`);
-    const day = date.getDay();
-    const multiplier = day === 0 || day === 6 ? 1.12 : day === 5 ? 1.06 : day === 1 ? 0.94 : 1;
-    return Object.fromEntries(initialDishes.map((dish) => [dish.id, Math.ceil(dish.predicted * multiplier * (1 + dish.safetyPercent / 100))]));
-  });
-  const [wasteRecords, setWasteRecords] = useState(initialWasteRecords);
+  const [selectedDate, setSelectedDate] = usePlannedDate();
+  const [prepQuantities, setPrepQuantities] = useState({}); // only the numbers the user typed or changed
   const activeSection = allowedNavigation.find((item) => item.id === activeTab) || allowedNavigation[0];
 
   useEffect(() => {
@@ -52,9 +49,10 @@ function Dashboard({ user, onLogout }) {
     disconnected: 'Backend disconnected',
   }[backendStatus];
 
-  return <div className="app-shell">
+  const adminView = user.role === 'admin' && ['inventory', 'forecast', 'surplus'].includes(activeTab);
+  return <div className={`app-shell${adminView ? ' iv-shell' : ''}`}>
     <aside className="sidebar">
-      <div className="brand-lockup"><div className="brand-mark"><Sprout size={22} strokeWidth={2} /></div><div><strong>Root &amp; Reuse</strong><span>Restaurant intelligence</span></div></div>
+      <div className="brand-lockup"><BrandMark /><div><strong>SmartPlate</strong><span>Restaurant intelligence</span></div></div>
       <div className="workspace-switch"><span className="workspace-logo">GR</span><div><small>WORKSPACE</small><strong>Green Room Bistro</strong></div><span className="workspace-chevron">⌄</span></div>
       <div className="nav-label">RESEARCH COMPONENTS</div>
       <nav className="main-navigation" aria-label="Main components">
@@ -77,15 +75,15 @@ function Dashboard({ user, onLogout }) {
       </header>
 
       <div className="content-area">
-        <WelcomeBanner user={user} section={activeSection} />
+        {!adminView && <WelcomeBanner user={user} section={activeSection} />}
 
         {user.role === 'admin' && <>
-          <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} /></div>
-          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage wasteRecords={wasteRecords} setWasteRecords={setWasteRecords} selectedDate={selectedDate} /></div>
+          <div className={activeTab === 'forecast' ? 'page-visible' : 'page-hidden'}><DemandForecastPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} prepQuantities={prepQuantities} setPrepQuantities={setPrepQuantities} user={user} onLogout={onLogout} onOpenInventory={() => setActiveTab('inventory')} onOpenSurplus={() => setActiveTab('surplus')} /></div>
+          <div className={activeTab === 'inventory' ? 'page-visible' : 'page-hidden'}><InventoryRiskPage selectedDate={selectedDate} setSelectedDate={setSelectedDate} user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} onOpenSurplus={() => setActiveTab('surplus')} /></div>
+          {activeTab === 'surplus' && <SurplusAdminPage user={user} onLogout={onLogout} onOpenForecast={() => setActiveTab('forecast')} onOpenInventory={() => setActiveTab('inventory')} />}
         </>}
-        {user.role === 'user' && <div className="page-visible"><SurplusBiddingPage isActive /></div>}
       </div>
-      <footer className="app-footer"><span>Root &amp; Reuse · Research prototype</span><span><i /> Frontend simulation only</span><span>J26 · IT · 461</span></footer>
+      <footer className="app-footer"><span>SmartPlate · Research prototype</span><span><i /> Demo data, not recorded sales</span><span>J26 · IT · 461</span></footer>
     </main>
   </div>;
 }
@@ -95,10 +93,18 @@ const initials = (name) => name.split(/\s+/).filter(Boolean).slice(0, 2).map((pa
 export default function App() {
   const [session, setSession] = useState({ status: getStoredToken() ? 'checking' : 'signed-out', user: null });
   const [notice, setNotice] = useState('');
-  const [view, setView] = useState('home');
+  const [view, setView] = useState(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.has('reset_token')) return 'reset-password';
+    return params.get('view') === 'guest' ? 'guest' : 'home';
+  });
   const navigate = (next) => {
     setNotice('');
     setView(next);
+    const url = new URL(window.location.href);
+    if (next === 'guest') url.searchParams.set('view', 'guest');
+    else url.searchParams.delete('view');
+    window.history.replaceState(null, '', url);
     window.scrollTo(0, 0);
   };
 
@@ -133,19 +139,25 @@ export default function App() {
     return () => window.removeEventListener('auth:expired', handleExpired);
   }, []);
 
+  if (view === 'reset-password') return <ResetPasswordPage onComplete={() => { setSessionToken(null); setSession({ status: 'signed-out', user: null }); navigate('user-login'); }} />;
+
   if (session.status === 'checking') {
     return <div className="auth-shell"><div className="model-loading"><Loader2 size={18} className="spin" /> Loading…</div></div>;
   }
 
   if (session.status === 'signed-out') {
     if (view === 'home') return <HomePage onNavigate={navigate} />;
-    return <AuthPage key={view} variant={view === 'admin-login' ? 'admin' : 'user'} notice={notice} onNavigate={navigate} onAuthenticated={({ access_token: token, user }) => {
-      setSessionToken(token);
+    if (view === 'guest') return <GuestPage onNavigate={navigate} />;
+    return <AuthPage key={view} initialMode={view === 'user-register' ? 'register' : 'login'} variant={view === 'admin-login' ? 'admin' : 'user'} notice={notice} onNavigate={navigate} onAuthenticated={({ access_token: token, user, remember_me = false }) => {
+      setSessionToken(token, remember_me);
       setNotice('');
       setView('home');
       setSession({ status: 'signed-in', user });
     }} />;
   }
+
+  // Customers have one page with its own header, so they do not get the admin shell.
+  if (session.user.role === 'user') return <SurplusBiddingPage key={session.user.id} user={session.user} onLogout={() => signOut()} />;
 
   return <Dashboard key={session.user.id} user={session.user} onLogout={() => signOut()} />;
 }

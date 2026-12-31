@@ -1,0 +1,99 @@
+{
+  "note": "How a predicted menu group is split into dishes. The shares come from the sample menu numbers, not from sales records and not from the model. Biryani is not in the sales data: it is taken as a share of the fried rice forecast, from the same sample menu. Replace the shares with real dish sales when they exist.",
+  "not_split": [
+    "Rice and curry portions",
+    "Beverage servings"
+  ],
+  "dishes": {
+    "chicken-kottu": {
+      "group": "Kottu/roti portions",
+      "share": 0.248062,
+      "in_data": true
+    },
+    "beef-kottu": {
+      "group": "Kottu/roti portions",
+      "share": 0.162791,
+      "in_data": true
+    },
+    "egg-kottu": {
+      "group": "Kottu/roti portions",
+      "share": 0.20155,
+      "in_data": true
+    },
+    "cheese-kottu": {
+      "group": "Kottu/roti portions",
+      "share": 0.170543,
+      "in_data": true
+    },
+    "vegetable-kottu": {
+      "group": "Kottu/roti portions",
+      "share": 0.217054,
+      "in_data": true
+    },
+    "chicken-fried-rice": {
+      "group": "Fried rice portions",
+      "share": 0.384,
+      "in_data": true
+    },
+    "beef-fried-rice": {
+      "group": "Fried rice portions",
+      "share": 0.184,
+      "in_data": true
+    },
+    "seafood-fried-rice": {
+      "group": "Fried rice portions",
+      "share": 0.152,
+      "in_data": true
+    },
+    "egg-fried-rice": {
+      "group": "Fried rice portions",
+      "share": 0.28,
+      "in_data": true
+    },
+    "hot-dog": {
+      "group": "Short eats portions",
+      "share": 0.177305,
+      "in_data": true
+    },
+    "beef-burger": {
+      "group": "Short eats portions",
+      "share": 0.205674,
+      "in_data": true
+    },
+    "chicken-burger": {
+      "group": "Short eats portions",
+      "share": 0.262411,
+      "in_data": true
+    },
+    "beef-submarine": {
+      "group": "Short eats portions",
+      "share": 0.141844,
+      "in_data": true
+    },
+    "chicken-submarine": {
+      "group": "Short eats portions",
+      "share": 0.212766,
+      "in_data": true
+    },
+    "chicken-biryani": {
+      "group": "Fried rice portions",
+      "share": 0.272,
+      "in_data": false
+    },
+    "mutton-biryani": {
+      "group": "Fried rice portions",
+      "share": 0.128,
+      "in_data": false
+    },
+    "egg-biryani": {
+      "group": "Fried rice portions",
+      "share": 0.192,
+      "in_data": false
+    },
+    "vegetable-biryani": {
+      "group": "Fried rice portions",
+      "share": 0.176,
+      "in_data": false
+    }
+  }
+}

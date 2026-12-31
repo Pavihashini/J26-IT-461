@@ -1,0 +1,481 @@
+restaurant_name,ingredient_name,unit,qty_per_customer
+Anuradhapura Rest House,Banana,kg,0.045043
+Anuradhapura Rest House,Beef,kg,0.008091
+Anuradhapura Rest House,Big onion,kg,0.018261
+Anuradhapura Rest House,Bread,loaf_450g,0.078971
+Anuradhapura Rest House,Carrot,kg,0.012001
+Anuradhapura Rest House,Chicken,kg,0.055336
+Anuradhapura Rest House,Coconut,piece,0.055169
+Anuradhapura Rest House,Coconut milk,litre,0.024902
+Anuradhapura Rest House,Coconut oil,litre,0.006108
+Anuradhapura Rest House,Cucumber,kg,0.012054
+Anuradhapura Rest House,Egg,piece,0.182921
+Anuradhapura Rest House,"Fish (mixed, planning proxy)",kg,0.024702
+Anuradhapura Rest House,Fresh milk,litre,0.017889
+Anuradhapura Rest House,Garlic,kg,0.002995
+Anuradhapura Rest House,Ginger,kg,0.002013
+Anuradhapura Rest House,Green beans,kg,0.009911
+Anuradhapura Rest House,Green chilli,kg,0.002999
+Anuradhapura Rest House,Lime,kg,0.003981
+Anuradhapura Rest House,Nadu rice,kg,0.035162
+Anuradhapura Rest House,Papaya,kg,0.020088
+Anuradhapura Rest House,Pork,kg,0.006052
+Anuradhapura Rest House,Potato,kg,0.025075
+Anuradhapura Rest House,Pumpkin,kg,0.01785
+Anuradhapura Rest House,Red dhal / parippu,kg,0.017935
+Anuradhapura Rest House,Red onion,kg,0.007931
+Anuradhapura Rest House,Red rice,kg,0.024887
+Anuradhapura Rest House,Salt,kg,0.002025
+Anuradhapura Rest House,Samba rice,kg,0.07549
+Anuradhapura Rest House,Sugar,kg,0.008065
+Anuradhapura Rest House,Tea,kg,0.001509
+Anuradhapura Rest House,Tomato,kg,0.017746
+Anuradhapura Rest House,Wheat flour,kg,0.012042
+Badulla Green Cafe,Banana,kg,0.045194
+Badulla Green Cafe,Beef,kg,0.007937
+Badulla Green Cafe,Big onion,kg,0.01787
+Badulla Green Cafe,Bread,loaf_450g,0.079399
+Badulla Green Cafe,Carrot,kg,0.012011
+Badulla Green Cafe,Chicken,kg,0.055377
+Badulla Green Cafe,Coconut,piece,0.05433
+Badulla Green Cafe,Coconut milk,litre,0.025071
+Badulla Green Cafe,Coconut oil,litre,0.005994
+Badulla Green Cafe,Cucumber,kg,0.011961
+Badulla Green Cafe,Egg,piece,0.179813
+Badulla Green Cafe,"Fish (mixed, planning proxy)",kg,0.025019
+Badulla Green Cafe,Fresh milk,litre,0.018
+Badulla Green Cafe,Garlic,kg,0.003017
+Badulla Green Cafe,Ginger,kg,0.002005
+Badulla Green Cafe,Green beans,kg,0.009947
+Badulla Green Cafe,Green chilli,kg,0.003002
+Badulla Green Cafe,Lime,kg,0.004028
+Badulla Green Cafe,Nadu rice,kg,0.03457
+Badulla Green Cafe,Papaya,kg,0.020217
+Badulla Green Cafe,Pork,kg,0.00604
+Badulla Green Cafe,Potato,kg,0.025383
+Badulla Green Cafe,Pumpkin,kg,0.018076
+Badulla Green Cafe,Red dhal / parippu,kg,0.018149
+Badulla Green Cafe,Red onion,kg,0.008017
+Badulla Green Cafe,Red rice,kg,0.025221
+Badulla Green Cafe,Salt,kg,0.001999
+Badulla Green Cafe,Samba rice,kg,0.073708
+Badulla Green Cafe,Sugar,kg,0.008015
+Badulla Green Cafe,Tea,kg,0.001508
+Badulla Green Cafe,Tomato,kg,0.018034
+Badulla Green Cafe,Wheat flour,kg,0.011893
+Batticaloa Family Restaurant,Banana,kg,0.045047
+Batticaloa Family Restaurant,Beef,kg,0.007986
+Batticaloa Family Restaurant,Big onion,kg,0.018097
+Batticaloa Family Restaurant,Bread,loaf_450g,0.079992
+Batticaloa Family Restaurant,Carrot,kg,0.012038
+Batticaloa Family Restaurant,Chicken,kg,0.055456
+Batticaloa Family Restaurant,Coconut,piece,0.055122
+Batticaloa Family Restaurant,Coconut milk,litre,0.024878
+Batticaloa Family Restaurant,Coconut oil,litre,0.006067
+Batticaloa Family Restaurant,Cucumber,kg,0.012166
+Batticaloa Family Restaurant,Egg,piece,0.17908
+Batticaloa Family Restaurant,"Fish (mixed, planning proxy)",kg,0.024655
+Batticaloa Family Restaurant,Fresh milk,litre,0.018042
+Batticaloa Family Restaurant,Garlic,kg,0.002986
+Batticaloa Family Restaurant,Ginger,kg,0.002006
+Batticaloa Family Restaurant,Green beans,kg,0.010024
+Batticaloa Family Restaurant,Green chilli,kg,0.00301
+Batticaloa Family Restaurant,Lime,kg,0.003969
+Batticaloa Family Restaurant,Nadu rice,kg,0.034943
+Batticaloa Family Restaurant,Papaya,kg,0.020133
+Batticaloa Family Restaurant,Pork,kg,0.006028
+Batticaloa Family Restaurant,Potato,kg,0.024991
+Batticaloa Family Restaurant,Pumpkin,kg,0.018003
+Batticaloa Family Restaurant,Red dhal / parippu,kg,0.01799
+Batticaloa Family Restaurant,Red onion,kg,0.008004
+Batticaloa Family Restaurant,Red rice,kg,0.025088
+Batticaloa Family Restaurant,Salt,kg,0.001989
+Batticaloa Family Restaurant,Samba rice,kg,0.075896
+Batticaloa Family Restaurant,Sugar,kg,0.007995
+Batticaloa Family Restaurant,Tea,kg,0.00151
+Batticaloa Family Restaurant,Tomato,kg,0.017892
+Batticaloa Family Restaurant,Wheat flour,kg,0.011985
+Colombo City Restaurant,Banana,kg,0.04526
+Colombo City Restaurant,Beef,kg,0.008083
+Colombo City Restaurant,Big onion,kg,0.01764
+Colombo City Restaurant,Bread,loaf_450g,0.080216
+Colombo City Restaurant,Carrot,kg,0.012065
+Colombo City Restaurant,Chicken,kg,0.054553
+Colombo City Restaurant,Coconut,piece,0.054549
+Colombo City Restaurant,Coconut milk,litre,0.024878
+Colombo City Restaurant,Coconut oil,litre,0.006026
+Colombo City Restaurant,Cucumber,kg,0.011819
+Colombo City Restaurant,Egg,piece,0.181499
+Colombo City Restaurant,"Fish (mixed, planning proxy)",kg,0.024812
+Colombo City Restaurant,Fresh milk,litre,0.018112
+Colombo City Restaurant,Garlic,kg,0.00302
+Colombo City Restaurant,Ginger,kg,0.001986
+Colombo City Restaurant,Green beans,kg,0.010002
+Colombo City Restaurant,Green chilli,kg,0.002967
+Colombo City Restaurant,Lime,kg,0.003982
+Colombo City Restaurant,Nadu rice,kg,0.034834
+Colombo City Restaurant,Papaya,kg,0.019923
+Colombo City Restaurant,Pork,kg,0.006099
+Colombo City Restaurant,Potato,kg,0.024932
+Colombo City Restaurant,Pumpkin,kg,0.017907
+Colombo City Restaurant,Red dhal / parippu,kg,0.017914
+Colombo City Restaurant,Red onion,kg,0.008051
+Colombo City Restaurant,Red rice,kg,0.024653
+Colombo City Restaurant,Salt,kg,0.001999
+Colombo City Restaurant,Samba rice,kg,0.07562
+Colombo City Restaurant,Sugar,kg,0.008038
+Colombo City Restaurant,Tea,kg,0.001501
+Colombo City Restaurant,Tomato,kg,0.017811
+Colombo City Restaurant,Wheat flour,kg,0.012026
+Galle Coast Kitchen,Banana,kg,0.045982
+Galle Coast Kitchen,Beef,kg,0.008025
+Galle Coast Kitchen,Big onion,kg,0.017973
+Galle Coast Kitchen,Bread,loaf_450g,0.080282
+Galle Coast Kitchen,Carrot,kg,0.011996
+Galle Coast Kitchen,Chicken,kg,0.05491
+Galle Coast Kitchen,Coconut,piece,0.055483
+Galle Coast Kitchen,Coconut milk,litre,0.024924
+Galle Coast Kitchen,Coconut oil,litre,0.005987
+Galle Coast Kitchen,Cucumber,kg,0.01212
+Galle Coast Kitchen,Egg,piece,0.180429
+Galle Coast Kitchen,"Fish (mixed, planning proxy)",kg,0.025091
+Galle Coast Kitchen,Fresh milk,litre,0.017788
+Galle Coast Kitchen,Garlic,kg,0.003022
+Galle Coast Kitchen,Ginger,kg,0.002011
+Galle Coast Kitchen,Green beans,kg,0.010016
+Galle Coast Kitchen,Green chilli,kg,0.002972
+Galle Coast Kitchen,Lime,kg,0.003985
+Galle Coast Kitchen,Nadu rice,kg,0.035172
+Galle Coast Kitchen,Papaya,kg,0.019898
+Galle Coast Kitchen,Pork,kg,0.0059
+Galle Coast Kitchen,Potato,kg,0.02489
+Galle Coast Kitchen,Pumpkin,kg,0.017923
+Galle Coast Kitchen,Red dhal / parippu,kg,0.018039
+Galle Coast Kitchen,Red onion,kg,0.008059
+Galle Coast Kitchen,Red rice,kg,0.02517
+Galle Coast Kitchen,Salt,kg,0.001991
+Galle Coast Kitchen,Samba rice,kg,0.074707
+Galle Coast Kitchen,Sugar,kg,0.007987
+Galle Coast Kitchen,Tea,kg,0.001516
+Galle Coast Kitchen,Tomato,kg,0.017885
+Galle Coast Kitchen,Wheat flour,kg,0.012015
+Hambantota Coastal Hotel,Banana,kg,0.044952
+Hambantota Coastal Hotel,Beef,kg,0.007964
+Hambantota Coastal Hotel,Big onion,kg,0.017877
+Hambantota Coastal Hotel,Bread,loaf_450g,0.079582
+Hambantota Coastal Hotel,Carrot,kg,0.012031
+Hambantota Coastal Hotel,Chicken,kg,0.055272
+Hambantota Coastal Hotel,Coconut,piece,0.055384
+Hambantota Coastal Hotel,Coconut milk,litre,0.024917
+Hambantota Coastal Hotel,Coconut oil,litre,0.006012
+Hambantota Coastal Hotel,Cucumber,kg,0.011983
+Hambantota Coastal Hotel,Egg,piece,0.180601
+Hambantota Coastal Hotel,"Fish (mixed, planning proxy)",kg,0.025117
+Hambantota Coastal Hotel,Fresh milk,litre,0.018004
+Hambantota Coastal Hotel,Garlic,kg,0.003009
+Hambantota Coastal Hotel,Ginger,kg,0.002006
+Hambantota Coastal Hotel,Green beans,kg,0.010005
+Hambantota Coastal Hotel,Green chilli,kg,0.002998
+Hambantota Coastal Hotel,Lime,kg,0.004012
+Hambantota Coastal Hotel,Nadu rice,kg,0.035354
+Hambantota Coastal Hotel,Papaya,kg,0.020206
+Hambantota Coastal Hotel,Pork,kg,0.005991
+Hambantota Coastal Hotel,Potato,kg,0.025104
+Hambantota Coastal Hotel,Pumpkin,kg,0.018087
+Hambantota Coastal Hotel,Red dhal / parippu,kg,0.018244
+Hambantota Coastal Hotel,Red onion,kg,0.008013
+Hambantota Coastal Hotel,Red rice,kg,0.024691
+Hambantota Coastal Hotel,Salt,kg,0.001999
+Hambantota Coastal Hotel,Samba rice,kg,0.074428
+Hambantota Coastal Hotel,Sugar,kg,0.008
+Hambantota Coastal Hotel,Tea,kg,0.001487
+Hambantota Coastal Hotel,Tomato,kg,0.018053
+Hambantota Coastal Hotel,Wheat flour,kg,0.012003
+Jaffna Spice House,Banana,kg,0.04539
+Jaffna Spice House,Beef,kg,0.008039
+Jaffna Spice House,Big onion,kg,0.017919
+Jaffna Spice House,Bread,loaf_450g,0.07975
+Jaffna Spice House,Carrot,kg,0.01201
+Jaffna Spice House,Chicken,kg,0.054976
+Jaffna Spice House,Coconut,piece,0.055344
+Jaffna Spice House,Coconut milk,litre,0.024888
+Jaffna Spice House,Coconut oil,litre,0.005891
+Jaffna Spice House,Cucumber,kg,0.011963
+Jaffna Spice House,Egg,piece,0.178323
+Jaffna Spice House,"Fish (mixed, planning proxy)",kg,0.024969
+Jaffna Spice House,Fresh milk,litre,0.018142
+Jaffna Spice House,Garlic,kg,0.00304
+Jaffna Spice House,Ginger,kg,0.002006
+Jaffna Spice House,Green beans,kg,0.010003
+Jaffna Spice House,Green chilli,kg,0.002959
+Jaffna Spice House,Lime,kg,0.003979
+Jaffna Spice House,Nadu rice,kg,0.034607
+Jaffna Spice House,Papaya,kg,0.020161
+Jaffna Spice House,Pork,kg,0.006047
+Jaffna Spice House,Potato,kg,0.024673
+Jaffna Spice House,Pumpkin,kg,0.018134
+Jaffna Spice House,Red dhal / parippu,kg,0.018092
+Jaffna Spice House,Red onion,kg,0.008088
+Jaffna Spice House,Red rice,kg,0.025106
+Jaffna Spice House,Salt,kg,0.001996
+Jaffna Spice House,Samba rice,kg,0.075378
+Jaffna Spice House,Sugar,kg,0.00803
+Jaffna Spice House,Tea,kg,0.001503
+Jaffna Spice House,Tomato,kg,0.018087
+Jaffna Spice House,Wheat flour,kg,0.012112
+Kalpana's Hotel,Banana,kg,0.044922
+Kalpana's Hotel,Beef,kg,0.008041
+Kalpana's Hotel,Big onion,kg,0.018206
+Kalpana's Hotel,Bread,loaf_450g,0.079575
+Kalpana's Hotel,Carrot,kg,0.012139
+Kalpana's Hotel,Chicken,kg,0.055024
+Kalpana's Hotel,Coconut,piece,0.054655
+Kalpana's Hotel,Coconut milk,litre,0.025046
+Kalpana's Hotel,Coconut oil,litre,0.006082
+Kalpana's Hotel,Cucumber,kg,0.01199
+Kalpana's Hotel,Egg,piece,0.181816
+Kalpana's Hotel,"Fish (mixed, planning proxy)",kg,0.025076
+Kalpana's Hotel,Fresh milk,litre,0.017864
+Kalpana's Hotel,Garlic,kg,0.002995
+Kalpana's Hotel,Ginger,kg,0.002045
+Kalpana's Hotel,Green beans,kg,0.010056
+Kalpana's Hotel,Green chilli,kg,0.002989
+Kalpana's Hotel,Lime,kg,0.003972
+Kalpana's Hotel,Nadu rice,kg,0.035119
+Kalpana's Hotel,Papaya,kg,0.019924
+Kalpana's Hotel,Pork,kg,0.005954
+Kalpana's Hotel,Potato,kg,0.025081
+Kalpana's Hotel,Pumpkin,kg,0.017941
+Kalpana's Hotel,Red dhal / parippu,kg,0.018084
+Kalpana's Hotel,Red onion,kg,0.007949
+Kalpana's Hotel,Red rice,kg,0.02504
+Kalpana's Hotel,Salt,kg,0.001961
+Kalpana's Hotel,Samba rice,kg,0.075375
+Kalpana's Hotel,Sugar,kg,0.008038
+Kalpana's Hotel,Tea,kg,0.001517
+Kalpana's Hotel,Tomato,kg,0.017997
+Kalpana's Hotel,Wheat flour,kg,0.012112
+Kandy Hill Foods,Banana,kg,0.044715
+Kandy Hill Foods,Beef,kg,0.008021
+Kandy Hill Foods,Big onion,kg,0.017877
+Kandy Hill Foods,Bread,loaf_450g,0.079623
+Kandy Hill Foods,Carrot,kg,0.012062
+Kandy Hill Foods,Chicken,kg,0.055064
+Kandy Hill Foods,Coconut,piece,0.05458
+Kandy Hill Foods,Coconut milk,litre,0.025074
+Kandy Hill Foods,Coconut oil,litre,0.005869
+Kandy Hill Foods,Cucumber,kg,0.012048
+Kandy Hill Foods,Egg,piece,0.181399
+Kandy Hill Foods,"Fish (mixed, planning proxy)",kg,0.025045
+Kandy Hill Foods,Fresh milk,litre,0.018002
+Kandy Hill Foods,Garlic,kg,0.002994
+Kandy Hill Foods,Ginger,kg,0.002016
+Kandy Hill Foods,Green beans,kg,0.009879
+Kandy Hill Foods,Green chilli,kg,0.003022
+Kandy Hill Foods,Lime,kg,0.00396
+Kandy Hill Foods,Nadu rice,kg,0.035048
+Kandy Hill Foods,Papaya,kg,0.020102
+Kandy Hill Foods,Pork,kg,0.006013
+Kandy Hill Foods,Potato,kg,0.02504
+Kandy Hill Foods,Pumpkin,kg,0.01798
+Kandy Hill Foods,Red dhal / parippu,kg,0.01807
+Kandy Hill Foods,Red onion,kg,0.007988
+Kandy Hill Foods,Red rice,kg,0.024757
+Kandy Hill Foods,Salt,kg,0.001999
+Kandy Hill Foods,Samba rice,kg,0.076192
+Kandy Hill Foods,Sugar,kg,0.00794
+Kandy Hill Foods,Tea,kg,0.001485
+Kandy Hill Foods,Tomato,kg,0.018184
+Kandy Hill Foods,Wheat flour,kg,0.012162
+Kurunegala Family Hotel,Banana,kg,0.044121
+Kurunegala Family Hotel,Beef,kg,0.007995
+Kurunegala Family Hotel,Big onion,kg,0.017835
+Kurunegala Family Hotel,Bread,loaf_450g,0.08047
+Kurunegala Family Hotel,Carrot,kg,0.011885
+Kurunegala Family Hotel,Chicken,kg,0.054796
+Kurunegala Family Hotel,Coconut,piece,0.054579
+Kurunegala Family Hotel,Coconut milk,litre,0.025111
+Kurunegala Family Hotel,Coconut oil,litre,0.006046
+Kurunegala Family Hotel,Cucumber,kg,0.011974
+Kurunegala Family Hotel,Egg,piece,0.180481
+Kurunegala Family Hotel,"Fish (mixed, planning proxy)",kg,0.024887
+Kurunegala Family Hotel,Fresh milk,litre,0.018023
+Kurunegala Family Hotel,Garlic,kg,0.003008
+Kurunegala Family Hotel,Ginger,kg,0.00199
+Kurunegala Family Hotel,Green beans,kg,0.010115
+Kurunegala Family Hotel,Green chilli,kg,0.002967
+Kurunegala Family Hotel,Lime,kg,0.004024
+Kurunegala Family Hotel,Nadu rice,kg,0.035014
+Kurunegala Family Hotel,Papaya,kg,0.020048
+Kurunegala Family Hotel,Pork,kg,0.006012
+Kurunegala Family Hotel,Potato,kg,0.024899
+Kurunegala Family Hotel,Pumpkin,kg,0.017964
+Kurunegala Family Hotel,Red dhal / parippu,kg,0.017897
+Kurunegala Family Hotel,Red onion,kg,0.007926
+Kurunegala Family Hotel,Red rice,kg,0.024821
+Kurunegala Family Hotel,Salt,kg,0.002008
+Kurunegala Family Hotel,Samba rice,kg,0.07442
+Kurunegala Family Hotel,Sugar,kg,0.007983
+Kurunegala Family Hotel,Tea,kg,0.001507
+Kurunegala Family Hotel,Tomato,kg,0.0179
+Kurunegala Family Hotel,Wheat flour,kg,0.011968
+Matara Southern Kitchen,Banana,kg,0.044509
+Matara Southern Kitchen,Beef,kg,0.007925
+Matara Southern Kitchen,Big onion,kg,0.017873
+Matara Southern Kitchen,Bread,loaf_450g,0.078452
+Matara Southern Kitchen,Carrot,kg,0.012136
+Matara Southern Kitchen,Chicken,kg,0.054942
+Matara Southern Kitchen,Coconut,piece,0.055571
+Matara Southern Kitchen,Coconut milk,litre,0.024729
+Matara Southern Kitchen,Coconut oil,litre,0.006045
+Matara Southern Kitchen,Cucumber,kg,0.012025
+Matara Southern Kitchen,Egg,piece,0.180134
+Matara Southern Kitchen,"Fish (mixed, planning proxy)",kg,0.024781
+Matara Southern Kitchen,Fresh milk,litre,0.018125
+Matara Southern Kitchen,Garlic,kg,0.003028
+Matara Southern Kitchen,Ginger,kg,0.002005
+Matara Southern Kitchen,Green beans,kg,0.00991
+Matara Southern Kitchen,Green chilli,kg,0.003013
+Matara Southern Kitchen,Lime,kg,0.003967
+Matara Southern Kitchen,Nadu rice,kg,0.035578
+Matara Southern Kitchen,Papaya,kg,0.019788
+Matara Southern Kitchen,Pork,kg,0.005991
+Matara Southern Kitchen,Potato,kg,0.025204
+Matara Southern Kitchen,Pumpkin,kg,0.017907
+Matara Southern Kitchen,Red dhal / parippu,kg,0.017959
+Matara Southern Kitchen,Red onion,kg,0.00808
+Matara Southern Kitchen,Red rice,kg,0.025042
+Matara Southern Kitchen,Salt,kg,0.002002
+Matara Southern Kitchen,Samba rice,kg,0.075161
+Matara Southern Kitchen,Sugar,kg,0.008087
+Matara Southern Kitchen,Tea,kg,0.001498
+Matara Southern Kitchen,Tomato,kg,0.018017
+Matara Southern Kitchen,Wheat flour,kg,0.011769
+Negombo Lagoon Restaurant,Banana,kg,0.044998
+Negombo Lagoon Restaurant,Beef,kg,0.008022
+Negombo Lagoon Restaurant,Big onion,kg,0.018026
+Negombo Lagoon Restaurant,Bread,loaf_450g,0.078742
+Negombo Lagoon Restaurant,Carrot,kg,0.01186
+Negombo Lagoon Restaurant,Chicken,kg,0.055328
+Negombo Lagoon Restaurant,Coconut,piece,0.05527
+Negombo Lagoon Restaurant,Coconut milk,litre,0.024932
+Negombo Lagoon Restaurant,Coconut oil,litre,0.006039
+Negombo Lagoon Restaurant,Cucumber,kg,0.011871
+Negombo Lagoon Restaurant,Egg,piece,0.180755
+Negombo Lagoon Restaurant,"Fish (mixed, planning proxy)",kg,0.025276
+Negombo Lagoon Restaurant,Fresh milk,litre,0.017814
+Negombo Lagoon Restaurant,Garlic,kg,0.002982
+Negombo Lagoon Restaurant,Ginger,kg,0.001996
+Negombo Lagoon Restaurant,Green beans,kg,0.009929
+Negombo Lagoon Restaurant,Green chilli,kg,0.00299
+Negombo Lagoon Restaurant,Lime,kg,0.004013
+Negombo Lagoon Restaurant,Nadu rice,kg,0.035167
+Negombo Lagoon Restaurant,Papaya,kg,0.019981
+Negombo Lagoon Restaurant,Pork,kg,0.005941
+Negombo Lagoon Restaurant,Potato,kg,0.024933
+Negombo Lagoon Restaurant,Pumpkin,kg,0.018126
+Negombo Lagoon Restaurant,Red dhal / parippu,kg,0.017882
+Negombo Lagoon Restaurant,Red onion,kg,0.007987
+Negombo Lagoon Restaurant,Red rice,kg,0.024684
+Negombo Lagoon Restaurant,Salt,kg,0.001985
+Negombo Lagoon Restaurant,Samba rice,kg,0.07446
+Negombo Lagoon Restaurant,Sugar,kg,0.008098
+Negombo Lagoon Restaurant,Tea,kg,0.001504
+Negombo Lagoon Restaurant,Tomato,kg,0.017777
+Negombo Lagoon Restaurant,Wheat flour,kg,0.012051
+Nuwara Eliya Hill Cafe,Banana,kg,0.044757
+Nuwara Eliya Hill Cafe,Beef,kg,0.00805
+Nuwara Eliya Hill Cafe,Big onion,kg,0.018011
+Nuwara Eliya Hill Cafe,Bread,loaf_450g,0.080096
+Nuwara Eliya Hill Cafe,Carrot,kg,0.01192
+Nuwara Eliya Hill Cafe,Chicken,kg,0.054896
+Nuwara Eliya Hill Cafe,Coconut,piece,0.054671
+Nuwara Eliya Hill Cafe,Coconut milk,litre,0.024902
+Nuwara Eliya Hill Cafe,Coconut oil,litre,0.005997
+Nuwara Eliya Hill Cafe,Cucumber,kg,0.012011
+Nuwara Eliya Hill Cafe,Egg,piece,0.182796
+Nuwara Eliya Hill Cafe,"Fish (mixed, planning proxy)",kg,0.025077
+Nuwara Eliya Hill Cafe,Fresh milk,litre,0.017959
+Nuwara Eliya Hill Cafe,Garlic,kg,0.002994
+Nuwara Eliya Hill Cafe,Ginger,kg,0.002016
+Nuwara Eliya Hill Cafe,Green beans,kg,0.009931
+Nuwara Eliya Hill Cafe,Green chilli,kg,0.002968
+Nuwara Eliya Hill Cafe,Lime,kg,0.004008
+Nuwara Eliya Hill Cafe,Nadu rice,kg,0.035201
+Nuwara Eliya Hill Cafe,Papaya,kg,0.020407
+Nuwara Eliya Hill Cafe,Pork,kg,0.00608
+Nuwara Eliya Hill Cafe,Potato,kg,0.025023
+Nuwara Eliya Hill Cafe,Pumpkin,kg,0.018206
+Nuwara Eliya Hill Cafe,Red dhal / parippu,kg,0.017921
+Nuwara Eliya Hill Cafe,Red onion,kg,0.008
+Nuwara Eliya Hill Cafe,Red rice,kg,0.025142
+Nuwara Eliya Hill Cafe,Salt,kg,0.002007
+Nuwara Eliya Hill Cafe,Samba rice,kg,0.075127
+Nuwara Eliya Hill Cafe,Sugar,kg,0.008009
+Nuwara Eliya Hill Cafe,Tea,kg,0.001508
+Nuwara Eliya Hill Cafe,Tomato,kg,0.017997
+Nuwara Eliya Hill Cafe,Wheat flour,kg,0.012005
+Ratnapura Food Corner,Banana,kg,0.045218
+Ratnapura Food Corner,Beef,kg,0.008066
+Ratnapura Food Corner,Big onion,kg,0.017725
+Ratnapura Food Corner,Bread,loaf_450g,0.0805
+Ratnapura Food Corner,Carrot,kg,0.011901
+Ratnapura Food Corner,Chicken,kg,0.054704
+Ratnapura Food Corner,Coconut,piece,0.054003
+Ratnapura Food Corner,Coconut milk,litre,0.02529
+Ratnapura Food Corner,Coconut oil,litre,0.005952
+Ratnapura Food Corner,Cucumber,kg,0.011961
+Ratnapura Food Corner,Egg,piece,0.181575
+Ratnapura Food Corner,"Fish (mixed, planning proxy)",kg,0.02496
+Ratnapura Food Corner,Fresh milk,litre,0.018099
+Ratnapura Food Corner,Garlic,kg,0.003008
+Ratnapura Food Corner,Ginger,kg,0.001982
+Ratnapura Food Corner,Green beans,kg,0.009973
+Ratnapura Food Corner,Green chilli,kg,0.002989
+Ratnapura Food Corner,Lime,kg,0.003975
+Ratnapura Food Corner,Nadu rice,kg,0.034248
+Ratnapura Food Corner,Papaya,kg,0.02024
+Ratnapura Food Corner,Pork,kg,0.006022
+Ratnapura Food Corner,Potato,kg,0.024899
+Ratnapura Food Corner,Pumpkin,kg,0.018142
+Ratnapura Food Corner,Red dhal / parippu,kg,0.018093
+Ratnapura Food Corner,Red onion,kg,0.007982
+Ratnapura Food Corner,Red rice,kg,0.025288
+Ratnapura Food Corner,Salt,kg,0.001992
+Ratnapura Food Corner,Samba rice,kg,0.075055
+Ratnapura Food Corner,Sugar,kg,0.008009
+Ratnapura Food Corner,Tea,kg,0.001509
+Ratnapura Food Corner,Tomato,kg,0.018242
+Ratnapura Food Corner,Wheat flour,kg,0.012094
+Trincomalee Harbour Foods,Banana,kg,0.04498
+Trincomalee Harbour Foods,Beef,kg,0.008041
+Trincomalee Harbour Foods,Big onion,kg,0.01806
+Trincomalee Harbour Foods,Bread,loaf_450g,0.080658
+Trincomalee Harbour Foods,Carrot,kg,0.011909
+Trincomalee Harbour Foods,Chicken,kg,0.055309
+Trincomalee Harbour Foods,Coconut,piece,0.054988
+Trincomalee Harbour Foods,Coconut milk,litre,0.025068
+Trincomalee Harbour Foods,Coconut oil,litre,0.005914
+Trincomalee Harbour Foods,Cucumber,kg,0.012043
+Trincomalee Harbour Foods,Egg,piece,0.178324
+Trincomalee Harbour Foods,"Fish (mixed, planning proxy)",kg,0.024945
+Trincomalee Harbour Foods,Fresh milk,litre,0.018077
+Trincomalee Harbour Foods,Garlic,kg,0.003002
+Trincomalee Harbour Foods,Ginger,kg,0.002002
+Trincomalee Harbour Foods,Green beans,kg,0.010041
+Trincomalee Harbour Foods,Green chilli,kg,0.003011
+Trincomalee Harbour Foods,Lime,kg,0.004041
+Trincomalee Harbour Foods,Nadu rice,kg,0.034995
+Trincomalee Harbour Foods,Papaya,kg,0.019662
+Trincomalee Harbour Foods,Pork,kg,0.006003
+Trincomalee Harbour Foods,Potato,kg,0.024904
+Trincomalee Harbour Foods,Pumpkin,kg,0.017849
+Trincomalee Harbour Foods,Red dhal / parippu,kg,0.017903
+Trincomalee Harbour Foods,Red onion,kg,0.007903
+Trincomalee Harbour Foods,Red rice,kg,0.025372
+Trincomalee Harbour Foods,Salt,kg,0.001986
+Trincomalee Harbour Foods,Samba rice,kg,0.074596
+Trincomalee Harbour Foods,Sugar,kg,0.008002
+Trincomalee Harbour Foods,Tea,kg,0.001508
+Trincomalee Harbour Foods,Tomato,kg,0.017903
+Trincomalee Harbour Foods,Wheat flour,kg,0.012146
