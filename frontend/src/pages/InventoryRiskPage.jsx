@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import { CalendarClock, CheckCircle2, ChefHat, Info, LogOut, Minus, PackageX, Pencil, Plus, Search, Trash2, TrendingDown, Truck, X } from 'lucide-react';
+import { CalendarClock, CheckCircle2, ChefHat, Hourglass, Info, LogOut, Minus, PackageX, Pencil, Plus, Search, Trash2, TrendingDown, Truck, X } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { addInventoryDelivery, cookInventoryDish, correctInventoryBatch, correctWasteRecord, createInventoryItem, fetchCostSavings, fetchInventory, fetchInventoryDishes, fetchWasteRisk, recordInventoryWaste, removeInventoryItem, updateInventoryItem } from '../services/api.js';
 import { formatDate, formatLKR } from '../utils.js';
@@ -42,6 +42,7 @@ const levelOf = (item) => {
   const level = String(item.risk_level || '').toLowerCase();
   return level === 'high' || level === 'medium' ? level : 'low';
 };
+const isSlow = (item) => Boolean(item.slow_moving);
 const quantityText = (value) => Number(round(value)).toLocaleString('en-LK', { maximumFractionDigits: 2 });
 const unitText = (unit, value) => (unit === 'unit' || unit === 'units' ? (round(value) === 1 ? 'unit' : 'units') : unit);
 const withUnit = (value, unit) => `${quantityText(value)} ${unitText(unit, value)}`;
@@ -178,12 +179,18 @@ function CostField({ unit, value, onChange, quantity, tail, current = 0 }) {
 /* ----------------------------------------------------------------- forms */
 const emptyItemForm = { name: '', unit: 'kg', expectedUse: '', stock: '', costPerUnit: '', expiryInDays: '' };
 
+// Ticked when the package has no date printed on it. The stock is then saved without an expiry date.
+function NoDateCheck({ checked, onChange }) {
+  return <label className="wide iv-check"><input type="checkbox" checked={checked} onChange={(event) => onChange(event.target.checked)} /><span>The package has no expiry date</span></label>;
+}
+
 function ItemForm({ initial, onSave, onClose, onRemove }) {
   const isEditing = Boolean(initial);
   const hasBatches = isEditing && initial.batches.length > 0;
   const [form, setForm] = useState(initial ? { ...emptyItemForm, name: initial.name, unit: initial.unit, expectedUse: initial.expected_weekly_usage } : emptyItemForm);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [noDate, setNoDate] = useState(false);
   const [confirmRemove, setConfirmRemove] = useState(false);
   const set = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
   const submit = async (event) => {
@@ -191,11 +198,11 @@ function ItemForm({ initial, onSave, onClose, onRemove }) {
     if (!form.name.trim()) return setError('Enter an item name.');
     if (form.expectedUse === '' || Number(form.expectedUse) < 0) return setError('Enter the expected use for 7 days (0 or more).');
     const stock = Number(form.stock) || 0;
-    if (!isEditing && stock > 0 && (form.costPerUnit === '' || form.expiryInDays === '')) return setError(`For opening stock, fill in the cost of 1 ${form.unit} and days to expiry.`);
+    if (!isEditing && stock > 0 && (form.costPerUnit === '' || (!noDate && form.expiryInDays === ''))) return setError(`For opening stock, fill in the cost of 1 ${form.unit} and days to expiry, or tick “The package has no expiry date”.`);
     setBusy(true);
     setError('');
     try {
-      await onSave({ name: form.name.trim(), unit: form.unit, expected_weekly_usage: Number(form.expectedUse), stock, costPerUnit: Number(form.costPerUnit) || 0, expiryInDays: Math.round(Number(form.expiryInDays) || 0) });
+      await onSave({ name: form.name.trim(), unit: form.unit, expected_weekly_usage: Number(form.expectedUse), stock, costPerUnit: Number(form.costPerUnit) || 0, expiryInDays: noDate ? null : Math.round(Number(form.expiryInDays) || 0) });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -220,7 +227,8 @@ function ItemForm({ initial, onSave, onClose, onRemove }) {
       {!isEditing && <>
         <label><span>Opening stock (optional)</span><input type="number" min="0" step="any" value={form.stock} onChange={set('stock')} placeholder="0" /></label>
         <CostField unit={form.unit} value={form.costPerUnit} onChange={set('costPerUnit')} quantity={form.stock} tail="for this delivery" />
-        <label><span>Days to expiry</span><input type="number" min="0" step="1" value={form.expiryInDays} onChange={set('expiryInDays')} placeholder="0" /></label>
+        <label><span>Days to expiry</span><input type="number" min="0" step="1" value={noDate ? '' : form.expiryInDays} onChange={set('expiryInDays')} placeholder={noDate ? 'No date' : '0'} disabled={noDate} /></label>
+        <NoDateCheck checked={noDate} onChange={setNoDate} />
       </>}
     </div>
     <FormError message={error} />
@@ -239,6 +247,7 @@ function ItemForm({ initial, onSave, onClose, onRemove }) {
 
 function DeliveryForm({ item, onSave, onClose }) {
   const [form, setForm] = useState({ quantity: '', cost: item.unit_cost || '', expiry: isoDaysFromNow(7), reference: '' });
+  const [noDate, setNoDate] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
@@ -246,11 +255,11 @@ function DeliveryForm({ item, onSave, onClose }) {
     event.preventDefault();
     if (!(Number(form.quantity) > 0)) return setError('Enter the quantity delivered.');
     if (form.cost === '' || Number(form.cost) < 0) return setError('Enter the purchase cost per unit.');
-    if (!form.expiry) return setError('Choose the expiry date.');
+    if (!noDate && !form.expiry) return setError('Choose the expiry date, or tick “The package has no expiry date”.');
     setBusy(true);
     setError('');
     try {
-      await onSave({ quantity: Number(form.quantity), purchase_cost_per_unit: Number(form.cost), expiry_date: form.expiry, batch_reference: form.reference.trim() || null });
+      await onSave({ quantity: Number(form.quantity), purchase_cost_per_unit: Number(form.cost), expiry_date: noDate ? null : form.expiry, batch_reference: form.reference.trim() || null });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -260,7 +269,8 @@ function DeliveryForm({ item, onSave, onClose }) {
     <div className="iv-form-grid">
       <label><span>Quantity ({item.unit})</span><input type="number" min="0" step="any" value={form.quantity} onChange={set('quantity')} placeholder="0" autoFocus /></label>
       <CostField unit={item.unit} value={form.cost} onChange={set('cost')} quantity={form.quantity} tail="for this delivery" current={item.unit_cost} />
-      <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
+      <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} disabled={noDate} /></label>
+      <NoDateCheck checked={noDate} onChange={setNoDate} />
       <label className="wide"><span>Batch reference (optional)</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} placeholder="Supplier invoice or label" /></label>
     </div>
     <FormError message={error} />
@@ -269,7 +279,8 @@ function DeliveryForm({ item, onSave, onClose }) {
 }
 
 function BatchForm({ item, batch, onSave, onClose }) {
-  const [form, setForm] = useState({ remaining: batch.quantity_remaining, expiry: batch.expiry_date, cost: batch.purchase_cost_per_unit, reference: batch.batch_reference || '' });
+  const [form, setForm] = useState({ remaining: batch.quantity_remaining, expiry: batch.expiry_date || '', cost: batch.purchase_cost_per_unit, reference: batch.batch_reference || '' });
+  const [noDate, setNoDate] = useState(!batch.expiry_date);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (key) => (event) => setForm((previous) => ({ ...previous, [key]: event.target.value }));
@@ -278,10 +289,11 @@ function BatchForm({ item, batch, onSave, onClose }) {
     if (form.remaining === '' || Number(form.remaining) < 0) return setError('Enter the quantity remaining (0 or more).');
     if (Number(form.remaining) > batch.quantity_received) return setError(`Only ${batch.quantity_received} ${item.unit} was received in this batch. Use “Add delivery” for new stock.`);
     if (form.cost === '' || Number(form.cost) < 0) return setError('Enter the purchase cost per unit.');
+    if (!noDate && !form.expiry) return setError('Choose the expiry date, or tick “The package has no expiry date”.');
     setBusy(true);
     setError('');
     try {
-      await onSave({ quantity_remaining: Number(form.remaining), expiry_date: form.expiry, purchase_cost_per_unit: Number(form.cost), batch_reference: form.reference.trim() });
+      await onSave({ quantity_remaining: Number(form.remaining), expiry_date: noDate ? null : form.expiry, purchase_cost_per_unit: Number(form.cost), batch_reference: form.reference.trim() });
     } catch (failure) {
       setError(failure.message);
       setBusy(false);
@@ -290,8 +302,9 @@ function BatchForm({ item, batch, onSave, onClose }) {
   return <form className="iv-form" onSubmit={submit} noValidate>
     <div className="iv-form-grid">
       <label><span>Remaining ({item.unit})</span><input type="number" min="0" step="any" value={form.remaining} onChange={set('remaining')} autoFocus /></label>
-      <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} /></label>
+      <label><span>Expiry date</span><input type="date" value={form.expiry} onChange={set('expiry')} disabled={noDate} /></label>
       <CostField unit={item.unit} value={form.cost} onChange={set('cost')} quantity={form.remaining} tail="for the stock left" current={item.unit_cost} />
+      <NoDateCheck checked={noDate} onChange={setNoDate} />
       <label className="wide"><span>Batch reference</span><input type="text" maxLength={120} value={form.reference} onChange={set('reference')} /></label>
     </div>
     <p className="iv-hint">{batch.quantity_received} {item.unit} was received on {formatDate(batch.received_date)}. Remaining stock cannot be more than that.</p>
@@ -329,7 +342,7 @@ function WasteForm({ item, onSave, onClose }) {
       <label><span>Estimated loss</span><input type="text" readOnly value={formatLKR(estimateLoss(item, Math.max(0, amount || 0), chosen?.id))} /></label>
       <label className="wide"><span>Take from</span><select value={batchId} onChange={(event) => setBatchId(event.target.value)}>
         <option value="">First-expiring batch first (automatic)</option>
-        {item.batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.batch_reference || `Batch #${batch.id}`} · expires {formatDate(batch.expiry_date)} · {batch.quantity_remaining} {item.unit} left</option>)}
+        {item.batches.map((batch) => <option key={batch.id} value={batch.id}>{batch.batch_reference || `Batch #${batch.id}`} · {batch.expiry_date ? `expires ${formatDate(batch.expiry_date)}` : 'no expiry date'} · {batch.quantity_remaining} {item.unit} left</option>)}
       </select></label>
     </div>
     <p className="iv-hint">Current stock {round(item.stock)} {item.unit} → {round(Math.max(0, item.stock - (amount || 0)))} {item.unit}. A record is added to Cost &amp; savings using today’s date.</p>
@@ -402,6 +415,7 @@ const chanceText = (chance) => (chance < 0.01 ? 'under 1%' : chance > 0.99 ? 'ov
 const NO_CHANCE_TEXT = {
   'no stock': 'There is no stock to check.',
   expired: 'The stock has already expired.',
+  'no expiry date': 'This stock has no expiry date, and the model needs one. The slow-moving check still covers it.',
   'more than 7 days left': 'The model only checks stock that expires within 7 days.',
   'no expected use': 'This item has no expected weekly use, so the model cannot estimate it.',
 };
@@ -500,7 +514,8 @@ function AiBox({ item, ai }) {
 /* ----------------------------------------------------------- item details */
 function DetailPanel({ item, ai, note, onCook, onDelivery, onWaste, onEdit, onBatch }) {
   const level = levelOf(item);
-  const batches = [...item.batches].sort((a, b) => a.expiry_date.localeCompare(b.expiry_date));
+  const batches = item.batches; // the backend sends them in the order they are used
+  const undated = batches.filter((batch) => !batch.expiry_date);
   const first = batches[0];
   const oldestFirst = first ? batches.every((batch) => first.received_date <= batch.received_date) : false;
   const hasStock = item.stock > 0;
@@ -508,14 +523,19 @@ function DetailPanel({ item, ai, note, onCook, onDelivery, onWaste, onEdit, onBa
   if (!hasStock) outNotes.push('Out of stock');
   else if (isUnderstock(item)) outNotes.push('Running low');
   if (item.flags.includes('overstock')) outNotes.push('Overstocked');
+  if (isSlow(item)) outNotes.push('Slow moving');
   const unusedShare = hasStock ? Math.round((item.at_risk_quantity / item.stock) * 100) : 0;
 
   let expiryLine = 'There is no stock, so nothing can expire.';
-  if (hasStock && item.earliest_expiry_date) {
+  if (hasStock && !item.earliest_expiry_date) expiryLine = 'No expiry date was entered for this stock.';
+  else if (hasStock) {
     const days = item.days_to_expiry;
     expiryLine = days < 0 ? `The first delivery expired on ${shortDate(item.earliest_expiry_date)}.` : days === 0 ? 'The first delivery expires today.' : `The first delivery expires on ${shortDate(item.earliest_expiry_date)}, in ${days} day${days === 1 ? '' : 's'}.`;
   }
-  const unusedLine = !hasStock ? null : item.at_risk_quantity > 0 ? `About ${unusedShare}% of the stock (${withUnit(item.at_risk_quantity, item.unit)}) may go unused before it expires.` : 'All of the stock should be used before it expires.';
+  if (undated.length > 0 && item.earliest_expiry_date) expiryLine += ` Another ${withUnit(item.undated_quantity, item.unit)} has no expiry date.`;
+  const unusedLine = !hasStock || !item.earliest_expiry_date ? null : item.at_risk_quantity > 0 ? `About ${unusedShare}% of the stock (${withUnit(item.at_risk_quantity, item.unit)}) may go unused before it expires.` : undated.length > 0 ? 'All of the stock with a date should be used before it expires.' : 'All of the stock should be used before it expires.';
+
+  const slowLine = !isSlow(item) ? null : item.days_of_cover === null ? 'No expected use is entered for this item, so this stock counts as slow moving.' : `The stock is enough for about ${plural(Math.round(item.days_of_cover), 'day')} of normal use. ${withUnit(item.slow_moving_quantity, item.unit)} (${formatLKR(item.slow_moving_value)}) is beyond 30 days of use.`;
 
   return <div className="iv-detail">
     <div className="iv-detail-top">
@@ -537,6 +557,7 @@ function DetailPanel({ item, ai, note, onCook, onDelivery, onWaste, onEdit, onBa
     <ul className="iv-why">
       <li><CalendarClock size={18} aria-hidden="true" /><span>{expiryLine}</span></li>
       {unusedLine && <li><PackageX size={18} aria-hidden="true" /><span>{unusedLine}</span></li>}
+      {slowLine && <li><Hourglass size={18} aria-hidden="true" /><span>{slowLine}</span></li>}
       {item.waste_last_30_days > 0 && <li><TrendingDown size={18} aria-hidden="true" /><span>{withUnit(item.waste_last_30_days, item.unit)} was wasted in the last 30 days.</span></li>}
     </ul>
 
@@ -553,14 +574,14 @@ function DetailPanel({ item, ai, note, onCook, onDelivery, onWaste, onEdit, onBa
     </div>
     {note && <p className="iv-action-note" role="status">{note}</p>}
 
-    <div className="iv-deliveries-head"><h3>Deliveries</h3>{first && <span>{oldestFirst ? 'Oldest is used first' : 'First to expire is used first'}</span>}</div>
+    <div className="iv-deliveries-head"><h3>Deliveries</h3>{first && <span>{oldestFirst ? 'Oldest is used first' : undated.length > 0 ? 'First to expire is used first, no date last' : 'First to expire is used first'}</span>}</div>
     {batches.length === 0 ? <p className="iv-muted-line">No stock in any batch. Use “Add delivery” when new stock arrives.</p> : <ul className="iv-deliveries">
       {batches.map((batch) => {
         const batchLevel = batch.risk_level ? batch.risk_level.toLowerCase() : 'low';
         return <li key={batch.id} className={batch.expired ? 'is-expired' : ''}>
           <div className="iv-delivery-main">
             <strong>{quantityText(batch.quantity_remaining)} {unitText(item.unit, batch.quantity_remaining)} at {formatLKR(batch.purchase_cost_per_unit)}/{item.unit}</strong>
-            <span>{batch.expired ? `Expired ${shortDate(batch.expiry_date)}` : `Expires ${shortDate(batch.expiry_date)}`}{!batch.expired && batch.unused_at_expiry > 0 ? `, ${withUnit(batch.unused_at_expiry, item.unit)} may go unused` : ''}</span>
+            <span>{!batch.expiry_date ? `No expiry date, arrived ${shortDate(batch.received_date)}` : batch.expired ? `Expired ${shortDate(batch.expiry_date)}` : `Expires ${shortDate(batch.expiry_date)}`}{!batch.expired && batch.unused_at_expiry > 0 ? `, ${withUnit(batch.unused_at_expiry, item.unit)} may go unused` : ''}</span>
             {batch.batch_reference && <span>Ref {batch.batch_reference}</span>}
             {ai.byBatch.get(batch.id)?.probability != null && <span>AI: {chanceText(ai.byBatch.get(batch.id).probability)}</span>}
           </div>
@@ -589,7 +610,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
   const alertIds = useMemo(() => new Set((ai.data?.batches ?? []).filter((row) => row.alert).map((row) => row.ingredient_id)), [ai.data]);
   // Without the model there is no "AI alerts" pill, so that filter cannot stay chosen.
   const activeFilter = filter === 'AI alerts' && !ai.data ? 'All' : filter;
-  const filterNames = ['All', 'High', 'Medium', 'Low', 'Running low', ...(ai.data ? ['AI alerts'] : [])];
+  const filterNames = ['All', 'High', 'Medium', 'Low', 'Running low', 'Slow moving', ...(ai.data ? ['AI alerts'] : [])];
 
   const counts = useMemo(() => ({
     All: items.length,
@@ -597,6 +618,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
     Medium: items.filter((item) => levelOf(item) === 'medium').length,
     Low: items.filter((item) => levelOf(item) === 'low').length,
     'Running low': items.filter(isUnderstock).length,
+    'Slow moving': items.filter(isSlow).length,
     'AI alerts': items.filter((item) => alertIds.has(item.id)).length,
   }), [items, alertIds]);
 
@@ -606,6 +628,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
       if (needle && !item.name.toLowerCase().includes(needle)) return false;
       if (activeFilter === 'All') return true;
       if (activeFilter === 'Running low') return isUnderstock(item);
+      if (activeFilter === 'Slow moving') return isSlow(item);
       if (activeFilter === 'AI alerts') return alertIds.has(item.id);
       return levelOf(item) === activeFilter.toLowerCase();
     });
@@ -650,7 +673,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
         name: values.name,
         unit: values.unit,
         expected_weekly_usage: values.expected_weekly_usage,
-        initial_delivery: values.stock > 0 ? { quantity: values.stock, purchase_cost_per_unit: values.costPerUnit, expiry_date: isoDaysFromNow(values.expiryInDays) } : null,
+        initial_delivery: values.stock > 0 ? { quantity: values.stock, purchase_cost_per_unit: values.costPerUnit, expiry_date: values.expiryInDays === null ? null : isoDaysFromNow(values.expiryInDays) } : null,
       }));
       clearFilters();
       setSelectedId(created.id);
@@ -694,7 +717,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
               <RiskRing score={item.risk_score} level={level} size={122} stroke={9} />
               <span className={`iv-tile-name is-${level}`}>{item.name}</span>
               <span className="iv-tile-line"><b className={isUrgent(item) ? 'is-urgent' : ''}>{daysLeftText(item)}</b>{item.stock > 0 && <> · {withUnit(item.stock, item.unit)}</>}</span>
-              <span className="iv-tile-risk">{item.value_at_risk > 0 ? `${formatLKR(item.value_at_risk)} at risk` : 'Nothing at risk'}</span>
+              <span className="iv-tile-risk">{item.value_at_risk > 0 ? `${formatLKR(item.value_at_risk)} at risk` : isSlow(item) ? 'Slow moving' : 'Nothing at risk'}</span>
             </button>
           </li>;
         })}
@@ -717,7 +740,7 @@ function RiskTab({ active, isWide, overview, ai, change, dishState, onOpenCook, 
 
     {isWide && <aside className="iv-card-col" hidden={!active} aria-label="Selected item">
       {selected && <div className="iv-card"><DetailPanel key={selected.id} item={selected} {...detailProps} /></div>}
-      {selected && <p className="iv-card-foot">The score is rule based: expiry, unused share and recent waste. The AI chance is separate.</p>}
+      {selected && <p className="iv-card-foot">The score is rule based: expiry, unused share and recent waste. Stock without a date uses its share beyond 30 days of use instead. The AI chance is separate.</p>}
     </aside>}
   </>;
 }

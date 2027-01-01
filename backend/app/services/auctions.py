@@ -469,7 +469,8 @@ def suggest_dishes(db: Session, restaurant: Restaurant, now: datetime) -> list[d
     """Dishes that would use up stock that is likely to be wasted, most valuable rescue first.
 
     A batch counts as at risk when part of it is expected to be left at expiry and it either
-    expires within 3 days or gets an alert from the waste risk model. Expired batches never count.
+    expires within 3 days or gets an alert from the waste risk model. Expired batches never count,
+    and neither do batches without an expiry date: nobody knows how fresh they are.
     """
     today = now.astimezone(SRI_LANKA).date()
     items = inventory.build_overview(db, restaurant, today)["items"]
@@ -483,7 +484,9 @@ def suggest_dishes(db: Session, restaurant: Restaurant, now: datetime) -> list[d
         flagged = [
             batch
             for batch in live
-            if batch["unused_at_expiry"] > 0 and (batch["days_to_expiry"] <= AT_RISK_DAYS or chances.get(batch["id"], {}).get("alert"))
+            if batch["expiry_date"] is not None
+            and batch["unused_at_expiry"] > 0
+            and (batch["days_to_expiry"] <= AT_RISK_DAYS or chances.get(batch["id"], {}).get("alert"))
         ]
         if flagged:
             known = [chances[batch["id"]]["probability"] for batch in flagged if chances.get(batch["id"], {}).get("probability") is not None]

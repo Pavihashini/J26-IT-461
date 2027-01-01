@@ -71,6 +71,12 @@ class FeatureTest(unittest.TestCase):
         self.assertEqual(features["recent_waste_share"], 1.0)
         self.assertEqual(features["weekend_days_left"], 2)
 
+    def test_batch_without_a_date_is_not_scored_and_is_not_ahead_of_others(self) -> None:
+        undated = {**batch(1, 9, 0), "expiry_date": None, "unused_at_expiry": None}
+        rows = wm.build_features(item([undated, batch(2, 4, 3)]), MONDAY)
+        self.assertEqual([row["reason"] for row in rows], ["no expiry date", None])
+        self.assertEqual(rows[1]["features"]["cover_ahead_days"], 0)
+
     def test_batches_that_cannot_be_scored(self) -> None:
         rows = wm.build_features(item([batch(1, 0, 2, received=5), batch(2, 4, -1), batch(3, 4, 8), batch(4, 4, 7), batch(5, 4, 0)]), MONDAY)
         self.assertEqual([row["reason"] for row in rows], ["no stock", "expired", "more than 7 days left", None, None])
