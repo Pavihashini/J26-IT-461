@@ -3,7 +3,7 @@ import { createPortal } from 'react-dom';
 import { ChevronDown, Download, Info, Loader2, Printer, Search } from 'lucide-react';
 import { isoDaysFromNow } from '../data/mockData.js';
 import { fetchCustomerSuggestion, fetchForecastOptions, fetchStockPlan } from '../services/api.js';
-import { blockedByExpiry, dishesByExpiry, expiringDigest, expiringStock, friendlyName, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
+import { blockedByExpiry, cookDigest, dishesByExpiry, friendlyName, ownDishPlan, plannerStock, purchasePrices, unusedExpiring } from '../data/plannerStock.js';
 import { csvBlob, csvFileName, fieldUnit, longDate, perUnit, priceSource, quantity, rupees, shoppingCsv, shoppingList, unitPrice, unitWord, unpricedText, wholeAmount } from '../data/shoppingList.js';
 import { MARKET_PRICES } from '../data/marketPrices.js';
 import { DateNote, HolidayNote, WeatherNote } from './AutoNotes.jsx';
@@ -14,6 +14,7 @@ import { useHoliday, useWeather } from '../hooks/useAutoDay.js';
 const buyText = (name, amount, unit) => `${friendlyName(name)} ${quantity(amount)} ${unitWord(unit, amount)}`.trim();
 const MAX_CUSTOMERS = 100000;
 const BUY_STEP = 8;
+const BLOCKED_STEP = 5;
 const ISO_DATE = /^\d{4}-\d{2}-\d{2}$/;
 const ASK_DELAY = 300;
 const BUFFER_OPTIONS = [0, 5, 10, 15, 20];
@@ -33,7 +34,8 @@ function Note({ tone = 'info', children }) {
 }
 
 // All planner state lives here (the page owns it) so the hero, the ingredient list and the card agree and nothing is lost when switching tabs.
-// inventory = { items, error }: the inventory items the page already loaded. They are only read, never changed.
+// inventory = { items, error, dishes, dishesLoading, dishesError }: the inventory items and the restaurant's own dishes the page
+// already loaded (dishes: [{ name, needs }], the same ones as on the Cook a dish tab). They are only read, never changed.
 export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {}) {
   const [options, setOptions] = useState(null);
   const [optionsError, setOptionsError] = useState('');
@@ -90,13 +92,10 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     if (fromStock) Object.entries(fromStock.amounts).forEach(([name, info]) => { amounts[name] = String(info.amount); });
     return { ...amounts, ...typed };
   }, [fromStock, typed]);
-  // Stock that expires soon (read only). Amounts the user typed limit it, because the stock that expires first is used first.
-  const expiring = useMemo(() => {
-    if (!options || !inventoryItems || !ISO_DATE.test(selectedDate || '')) return {};
-    const own = {};
-    Object.entries(typed).forEach(([name, value]) => { own[name] = Number(value) || 0; });
-    return expiringStock(options.ingredients, inventoryItems, selectedDate, own);
-  }, [options, inventoryItems, selectedDate, typed]);
+  // What the restaurant's own dishes can be cooked with (read only). Every inventory item counts here, and a typed amount replaces its stock.
+  const { dishes: ownDishes = null, dishesLoading = false, dishesError = '' } = inventory;
+  const cookProblem = !inventoryItems ? 'Your stock could not be read, so the dishes cannot be checked.' : dishesError ? `Could not load your dishes: ${dishesError}` : !ownDishes?.length ? 'No dishes are set up yet. Add them first, then update the plan.' : '';
+  const cook = useMemo(() => (options && !cookProblem && ISO_DATE.test(selectedDate || '') ? ownDishPlan(ownDishes, inventoryItems, selectedDate, options.ingredients, typed) : null), [options, cookProblem, ownDishes, inventoryItems, selectedDate, typed]);
   // Price per planner unit: your last purchase price, else the guide price. Saved with the plan so the costs match it.
   const prices = useMemo(() => (options ? purchasePrices(options.ingredients, inventoryItems ?? [], MARKET_PRICES) : {}), [options, inventoryItems]);
   const stockPayload = useMemo(() => {
@@ -114,7 +113,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
   const weather = sky.weatherFor(selectedDate);
   const weatherLoading = sky.sourceFor(selectedDate) === 'loading';
   const waiting = customerMode === 'auto' && suggestion.status === 'loading';
-  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting && !weatherLoading;
+  const canRun = Boolean(restaurant) && customersOk && validDate && !waiting && !weatherLoading && !dishesLoading;
 
   // Asks the customer model for the chosen restaurant, date, weather and holiday. Late answers from older choices are ignored.
   useEffect(() => {
@@ -138,7 +137,7 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     return () => { stale = true; clearTimeout(timer); };
   }, [enabled, options, restaurant, selectedDate, weather, weatherLoading, isHoliday, validDate]);
   const keyOf = (payloadStock, name, holiday, people, sky, soon, extra) => JSON.stringify({ restaurant: name, holiday, people, sky, soon, buffer: extra, stock: Object.keys(payloadStock).sort().map((key) => [key, payloadStock[key]]) });
-  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, expiringDigest(expiring), buffer);
+  const currentKey = keyOf(stockPayload, restaurant, isHoliday, customersOk ? Number(customers) : customers, weather, cookDigest(cook), buffer);
   const changed = Boolean(result) && (result.key !== currentKey || result.date !== selectedDate);
 
   const update = async () => {
@@ -147,12 +146,12 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
     setLoading(true);
     setError('');
     const key = currentKey;
-    const used = { buffer, expiring, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
+    const used = { buffer, cook, cookProblem, prices, restaurant, customers: Number(customers), weather, holiday: isHoliday, autoCustomers: customerMode === 'auto', customerError: suggestion.errorPercent ?? null };
     try {
       const body = { restaurant_name: restaurant, forecast_date: selectedDate, estimated_customers: used.customers, is_holiday: isHoliday, safety_buffer_percent: buffer, stock: stockPayload };
       if (weather) body.weather = weather;
       const plan = await fetchStockPlan(body);
-      if (mounted.current) setResult({ dishes: plan.dishes, purchases: plan.purchases || [], date: selectedDate, key, ...used });
+      if (mounted.current) setResult({ purchases: plan.purchases || [], date: selectedDate, key, ...used });
       return true;
     } catch (reason) {
       if (mounted.current) setError(reason.message);
@@ -177,9 +176,9 @@ export function usePlanner(selectedDate, enabled, setSelectedDate, inventory = {
 /* ------------------------------------------------------------------ hero */
 export function PlanHero({ planner, onUpdate }) {
   const { options, optionsError, optionsLoading, result } = planner;
-  const dishCount = result ? result.dishes.filter((dish) => dish.max_portions > 0).length : 0;
+  const dishCount = result?.cook ? result.cook.dishes.filter((dish) => dish.max_portions > 0).length : 0;
   return <div className="iv-planhero">
-    {result ? <div className="iv-planhero-main">
+    {result?.cook ? <div className="iv-planhero-main">
       <p className="iv-plan-big">{dishCount} {dishCount === 1 ? 'dish' : 'dishes'}</p>
       <div className="iv-planhero-text"><h1>fit what you have left</h1><p>{planDateLine(result.date)}</p></div>
     </div> : <div className="iv-planhero-main is-start">
@@ -250,7 +249,7 @@ function CanRow({ dish, top, soon, planned }) {
   return <li className="iv-can-row">
     <div className="iv-can-name">
       <strong>{dish.dish}</strong>
-      {shown.map((entry) => <small key={entry.ingredient} className="iv-can-soon">{friendlyName(entry.ingredient)} expires <Expires iso={entry.expiry} planned={planned} />, uses up to {stockText(entry.amount, entry.unit)}</small>)}
+      {shown.map((entry) => <small key={entry.ingredient} className="iv-can-soon">{friendlyName(entry.ingredient)}, expires <Expires iso={entry.expiry} planned={planned} />, uses up to {stockText(entry.amount, entry.unit)}</small>)}
       {soon && soon.length > 2 && <small className="iv-can-soon">and {soon.length - 2} more</small>}
     </div>
     <span className="iv-can-bar" aria-hidden="true"><i style={{ width: `${top > 0 ? Math.max(4, (dish.max_portions / top) * 100) : 0}%` }} /></span>
@@ -260,13 +259,15 @@ function CanRow({ dish, top, soon, planned }) {
 
 function CookView({ planner }) {
   const { result } = planner;
-  const expiring = result.expiring || {};
-  const { first, rest } = dishesByExpiry(result.dishes, expiring);
+  const [showAllBlocked, setShowAllBlocked] = useState(false);
+  if (!result.cook) return <><h2 className="iv-plan-h">You can cook</h2><p className="iv-plan-none">{result.cookProblem}</p></>;
+  const { dishes, expiring } = result.cook;
+  const { first, rest } = dishesByExpiry(dishes, expiring);
   const cookableCount = first.length + rest.length;
-  const blocked = blockedByExpiry(result.dishes, expiring);
-  const left = unusedExpiring(result.dishes, expiring);
+  const blocked = blockedByExpiry(dishes, expiring);
+  const left = unusedExpiring(dishes, expiring);
   const top = [...first.map((entry) => entry.dish), ...rest].reduce((max, dish) => Math.max(max, dish.max_portions), 0);
-  const unitByIngredient = Object.fromEntries(planner.options.ingredients.map((item) => [item.name, item.unit]));
+  const shownBlocked = showAllBlocked ? blocked : blocked.slice(0, BLOCKED_STEP);
   const planned = result.date;
   return <>
     {first.length > 0 ? <>
@@ -278,7 +279,6 @@ function CookView({ planner }) {
         <p className="iv-plan-sub">Most portions first.</p>
         <ul className="iv-can-list">{rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}</ul>
       </>}
-      <p className="iv-can-share">Dishes share the same stock, so you may not be able to cook all of them.</p>
     </> : <>
       <h2 className="iv-plan-h">You can cook</h2>
       <p className="iv-plan-sub">Most portions first.</p>
@@ -286,20 +286,22 @@ function CookView({ planner }) {
         {rest.map((dish) => <CanRow key={dish.dish} dish={dish} top={top} planned={planned} />)}
       </ul>}
     </>}
+    {cookableCount > 1 && <p className="iv-can-share">Dishes share the same stock, so you may not be able to cook all of them.</p>}
     {blocked.length > 0 && <section className="iv-buy">
       <h3>Buy to add these</h3>
       <p>Amounts cover 10 portions of each dish.</p>
-      <ul>{blocked.map(({ dish, soon }) => <li key={dish.dish}>
+      <ul>{shownBlocked.map(({ dish, soon }) => <li key={dish.dish}>
         <strong>{dish.dish}</strong>
-        <span>{dish.to_buy.map((item) => buyText(item.ingredient, item.quantity, unitByIngredient[item.ingredient])).join(', ')}</span>
+        <span>{dish.to_buy.map((item) => buyText(item.ingredient, item.quantity, item.unit)).join(', ')}</span>
         {soon.length > 0 && <span className="iv-buy-soon">Uses {soon.slice(0, 2).map((entry, index) => <React.Fragment key={entry.ingredient}>{index > 0 && '; '}{friendlyName(entry.ingredient)}, expires <Expires iso={entry.expiry} planned={planned} /></React.Fragment>)}{soon.length > 2 ? ` and ${soon.length - 2} more` : ''}</span>}
       </li>)}</ul>
+      {blocked.length > BLOCKED_STEP && <button type="button" className="iv-btn is-outline iv-risk-more iv-buy-more" aria-expanded={showAllBlocked} onClick={() => setShowAllBlocked((open) => !open)}>{showAllBlocked ? 'See fewer' : `See all ${blocked.length}`}</button>}
     </section>}
     {left.length > 0 && <section className="iv-also">
       <h3>Also expiring soon</h3>
       <ul>{left.slice(0, 5).map((entry) => <li key={entry.ingredient}>{friendlyName(entry.ingredient)} {stockText(entry.amount, entry.unit)}, expires <Expires iso={entry.soonest} planned={planned} /></li>)}</ul>
       {left.length > 5 && <p>and {left.length - 5} more</p>}
-      <p className="iv-also-note">No dish here uses it yet.</p>
+      <p className="iv-also-note">No dish you can cook now uses it.</p>
     </section>}
   </>;
 }
@@ -562,12 +564,12 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
         </ul>}
 
         {fromStock && options.ingredients.length > 0 && <div className="iv-plan-summary">
-          <p>{fromStock.matchedCount} of {options.ingredients.length} ingredients come from your inventory. <button type="button" className="iv-link" aria-expanded={showDetails} aria-controls="iv-plan-unused" onClick={() => setShowDetails((open) => !open)}>{showDetails ? 'Hide details' : 'Show details'}</button></p>
+          <p>{fromStock.matchedCount} of {options.ingredients.length} ingredients in this buying list come from your inventory. <button type="button" className="iv-link" aria-expanded={showDetails} aria-controls="iv-plan-unused" onClick={() => setShowDetails((open) => !open)}>{showDetails ? 'Hide details' : 'Show details'}</button></p>
           {showDetails && <div id="iv-plan-unused" className="iv-plan-unused">
-            {fromStock.unmatched.length === 0 ? <p>Every item in your inventory is used here.</p> : <>
-              <p>Not used here:</p>
+            {fromStock.unmatched.length === 0 ? <p>Every item in your inventory is in this buying list.</p> : <>
+              <p>Counted in What to cook, but not in What to buy:</p>
               <ul>{fromStock.unmatched.map((item) => <li key={item.id ?? item.name}><span>{item.name}</span><b>{itemStockText(item)}</b></li>)}</ul>
-              <p>To use an item here, give it the same name as in this list with Edit item.</p>
+              <p>To count an item in What to buy, give it the same name as in this list with Edit item.</p>
             </>}
           </div>}
         </div>}
@@ -575,7 +577,7 @@ export default function StockPlannerPanel({ planner, active, isWide, onUpdate })
         {!isWide && <button type="button" className="iv-btn is-yellow iv-plan-wide-btn" onClick={onUpdate} disabled={planner.loading || !planner.canRun}>{planner.loading ? 'Updating…' : 'Update plan'}</button>}
         {!isWide && <PlanCard planner={planner} inline />}
 
-        <p className="iv-plan-foot">What to cook uses recipe amounts per portion. What to buy uses the trained model.</p>
+        <p className="iv-plan-foot">What to cook checks your own dishes from the Cook a dish tab against your whole inventory. What to buy is a forecast for the ingredients listed here.</p>
       </>}
     </div>
 
