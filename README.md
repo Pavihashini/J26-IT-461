@@ -159,6 +159,8 @@ The `menu_planner.py` logic then converts predicted ingredient demand into dish-
 
 This connects the prediction model to actionable operational decisions.
 
+On the Plan and buy tab, "What to cook" does not use the sample recipes in `menu_planner.py`. The page checks the restaurant's own dishes (the ones on the Cook a dish tab) against every inventory item (`ownDishPlan` in `frontend/src/data/plannerStock.js`). Expired stock, and stock that expires before the planned day, never counts. This is a calculation, not machine learning. "What to buy" still uses the usage forecast for its 32 ingredients, so an inventory item with another name (for example Raw rice) counts for cooking but not in that list.
+
 ## Component 01 Workflow Summary
 
 The complete flow of Component 01 is:
