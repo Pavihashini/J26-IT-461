@@ -133,7 +133,8 @@ class InventoryBatch(Base):
     unit: Mapped[str] = mapped_column(String(16))
     purchase_cost_per_unit: Mapped[Decimal] = mapped_column(Numeric(14, 4))
     received_date: Mapped[date] = mapped_column(Date)
-    expiry_date: Mapped[date] = mapped_column(Date, index=True)
+    # Empty when the package has no date (salt, rice, loose goods).
+    expiry_date: Mapped[date | None] = mapped_column(Date, index=True)
     created_at: Mapped[datetime] = _timestamp()
     updated_at: Mapped[datetime] = _timestamp(onupdate=_now)
 

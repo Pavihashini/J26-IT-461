@@ -20,7 +20,7 @@ class DeliveryIn(BaseModel):
     quantity: Quantity
     unit: Unit | None = Field(default=None, description="Defaults to the ingredient's standard unit.")
     purchase_cost_per_unit: NonNegative
-    expiry_date: date
+    expiry_date: date | None = Field(default=None, description="Leave out when the package has no date.")
     received_date: date | None = Field(default=None, description="Defaults to today.")
     batch_reference: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
 
@@ -40,7 +40,7 @@ class ItemUpdate(BaseModel):
 
 class BatchUpdate(BaseModel):
     quantity_remaining: NonNegative | None = None
-    expiry_date: date | None = None
+    expiry_date: date | None = Field(default=None, description="Send null to remove the date; leave out to keep it.")
     purchase_cost_per_unit: NonNegative | None = None
     batch_reference: Annotated[str, StringConstraints(strip_whitespace=True, max_length=120)] | None = None
 
@@ -91,11 +91,11 @@ class BatchOut(BaseModel):
     unit: str
     purchase_cost_per_unit: float
     received_date: date
-    expiry_date: date
-    days_to_expiry: int
+    expiry_date: date | None
+    days_to_expiry: int | None
     expired: bool
-    expected_use_before_expiry: float
-    unused_at_expiry: float
+    expected_use_before_expiry: float | None  # None when the batch has no expiry date
+    unused_at_expiry: float | None
     risk_score: int
     risk_level: str
     value_at_risk: float
@@ -120,6 +120,11 @@ class ItemOut(BaseModel):
     recommendation: str
     at_risk_quantity: float
     value_at_risk: float
+    undated_quantity: float
+    days_of_cover: float | None  # None when there is no expected use
+    slow_moving: bool
+    slow_moving_quantity: float
+    slow_moving_value: float
     batches: list[BatchOut]
 
 
@@ -134,6 +139,7 @@ class InventorySummary(BaseModel):
     medium_count: int
     low_count: int
     understock_count: int
+    slow_moving_count: int
     value_at_risk: float
 
 

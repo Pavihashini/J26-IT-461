@@ -272,6 +272,13 @@ class AuctionApiTest(unittest.TestCase):
         with_model = self.call("admin", "GET", "/manage/suggestions").json()[0]
         self.assertTrue(0 <= with_model["at_risk"][0]["waste_chance"] <= 1)
 
+    def test_undated_stock_is_never_suggested_as_at_risk(self) -> None:
+        _, batch_id = self.stock(expiry_days=1, quantity=100, weekly=7)
+        with self.session_factory() as db:
+            db.get(InventoryBatch, batch_id).expiry_date = None
+            db.commit()
+        self.assertEqual(self.call("admin", "GET", "/manage/suggestions").json(), [])
+
     def test_safe_stock_is_not_suggested(self) -> None:
         self.stock(expiry_days=60, quantity=5, weekly=7)
         self.assertEqual(self.call("admin", "GET", "/manage/suggestions").json(), [])

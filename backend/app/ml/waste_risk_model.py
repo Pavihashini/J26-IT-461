@@ -59,10 +59,13 @@ def build_features(item: dict, today: date) -> list[dict]:
     ahead = 0.0  # unexpired stock in earlier batches, which is used first
     for batch in item["batches"]:
         remaining = float(batch["quantity_remaining"])
-        days_left = (batch["expiry_date"] - today).days
+        undated = batch["expiry_date"] is None
+        days_left = None if undated else (batch["expiry_date"] - today).days
         reason = None
         if remaining <= 0:
             reason = "no stock"
+        elif undated:
+            reason = "no expiry date"
         elif days_left < 0:
             reason = "expired"
         elif days_left > MAX_DAYS_TO_EXPIRY:
@@ -83,7 +86,7 @@ def build_features(item: dict, today: date) -> list[dict]:
                 "weekend_days_left": _weekend_days(today, batch["expiry_date"]),
             }
         rows.append({"batch_id": batch["id"], "ingredient_id": item["id"], "reason": reason, "features": features})
-        if days_left >= 0:
+        if not undated and days_left >= 0:
             ahead += max(0.0, remaining)
     return rows
 

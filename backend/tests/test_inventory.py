@@ -268,6 +268,64 @@ class InventoryApiTest(unittest.TestCase):
         self.deliver(item_id, 100, expiry_days=4)
         self.assertEqual(self.call("PATCH", f"/items/{item_id}", json={"unit": "kg"}).status_code, 409)
 
+    # stock without an expiry date, and slow-moving stock
+    def deliver_undated(self, item_id: int, quantity: float, cost: float = 100, received_days_ago: int = 0) -> dict:
+        body = {"quantity": quantity, "purchase_cost_per_unit": cost, "received_date": in_days(-received_days_ago)}
+        response = self.call("POST", f"/items/{item_id}/deliveries", json=body)
+        self.assertEqual(response.status_code, 201, response.text)
+        return response.json()
+
+    def test_delivery_without_a_date_is_kept_apart_from_expiry_risk(self) -> None:
+        item = self.deliver_undated(self.add_item("Salt", weekly=7), 10)
+        batch = item["batches"][0]
+        self.assertEqual((batch["expiry_date"], batch["days_to_expiry"], batch["unused_at_expiry"], batch["expired"]), (None, None, None, False))
+        self.assertEqual((item["earliest_expiry_date"], item["days_to_expiry"], item["value_at_risk"]), (None, None, 0))
+        self.assertEqual((item["undated_quantity"], item["risk_score"], item["risk_level"], item["slow_moving"]), (10, 5, "Low", False))
+        self.assertIn("10 kg has no expiry date", item["factors"])
+        report = self.call("GET", "/reports/cost-savings?period=week")
+        self.assertEqual(report.status_code, 200, report.text)
+
+    def test_stock_over_30_days_of_use_is_slow_moving(self) -> None:
+        item_id = self.add_item("Salt", weekly=7)  # 1 kg a day
+        self.assertFalse(self.deliver_undated(item_id, 30)["slow_moving"])
+        item = self.deliver_undated(item_id, 30, cost=50)
+        self.assertTrue(item["slow_moving"])
+        self.assertIn("Slow moving", item["flags"])
+        self.assertEqual((item["days_of_cover"], item["slow_moving_quantity"], item["slow_moving_value"]), (60, 30, 1500))
+        self.assertEqual((item["risk_score"], item["risk_level"], item["value_at_risk"]), (45, "Medium", 0))  # second batch: 5 + 40
+        self.assertEqual(self.call("GET", "/items").json()["summary"]["slow_moving_count"], 1)
+
+    def test_slow_moving_also_covers_dated_stock_and_items_without_use(self) -> None:
+        rice = self.add_item("Rice", weekly=7)
+        item = self.deliver(rice, 40, 200)
+        self.assertEqual((item["slow_moving"], item["slow_moving_quantity"], item["risk_score"]), (True, 10, 5))  # the dated score is unchanged
+        spice = self.deliver_undated(self.add_item("Spice", weekly=0), 2)
+        self.assertEqual((spice["slow_moving"], spice["days_of_cover"], spice["slow_moving_quantity"]), (True, None, 2))
+        old = self.deliver(self.add_item("Milk", weekly=0), 5, -1, received_days_ago=5)
+        self.assertFalse(old["slow_moving"])  # expired stock has its own warning
+
+    def test_dated_stock_is_used_before_undated_and_oldest_undated_next(self) -> None:
+        item_id = self.add_item("Salt", weekly=7)
+        self.deliver_undated(item_id, 4, received_days_ago=1)
+        self.deliver_undated(item_id, 4, received_days_ago=9)
+        self.deliver(item_id, 4, 20)
+        self.deliver(item_id, 4, -1, received_days_ago=9)  # expired: never cooked
+        dish = self.make_dish([(item_id, "1", "kg")])
+        response = self.call("POST", f"/dishes/{dish}/cook", json={"portions": 6})
+        self.assertEqual(response.status_code, 200, response.text)
+        left = {(b["expiry_date"], b["received_date"]): b["quantity_remaining"] for b in self.item(item_id)["batches"]}
+        self.assertEqual(left, {(in_days(-1), in_days(-9)): 4, (None, in_days(-9)): 2, (None, in_days(-1)): 4})
+        self.assertEqual(self.call("POST", f"/dishes/{dish}/cook", json={"portions": 7}).status_code, 409)
+
+    def test_a_date_can_be_added_and_removed_later(self) -> None:
+        item_id = self.add_item("Salt")
+        batch_id = self.deliver_undated(item_id, 4)["batches"][0]["id"]
+        edit = lambda body: self.call("PATCH", f"/batches/{batch_id}", json=body)
+        self.assertEqual(edit({"expiry_date": in_days(5)}).json()["days_to_expiry"], 5)
+        self.assertEqual(edit({"quantity_remaining": 3}).json()["days_to_expiry"], 5)  # left out: kept
+        self.assertIsNone(edit({"expiry_date": None}).json()["days_to_expiry"])
+        self.assertEqual(edit({"expiry_date": in_days(-1)}).status_code, 422)
+
     # cooking
     def make_dish(self, lines: list[tuple[int, str, str]]) -> int:
         with self.session_factory() as db:
@@ -391,6 +449,25 @@ class DatabaseSetupTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.run_migration(connection)
         self.assertNotIn("restaurants", inspect(engine).get_table_names())
+
+    def test_optional_expiry_migration_keeps_rows_and_refuses_to_undo_with_undated_stock(self) -> None:
+        spec = importlib.util.spec_from_file_location("migration_0003", BACKEND / "alembic" / "versions" / "0003_optional_expiry_date.py")
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        row = "INSERT INTO inventory_batches (restaurant_id, ingredient_id, quantity_received, quantity_remaining, unit, purchase_cost_per_unit, received_date, expiry_date) VALUES (1, 1, 5, 5, 'kg', 100, '2026-06-01', {})"
+        with memory_engine().connect() as connection:
+            self.run_migration(connection)
+            connection.exec_driver_sql(row.format("'2026-06-09'"))
+            with Operations.context(MigrationContext.configure(connection)):
+                module.upgrade()
+                connection.exec_driver_sql(row.format("NULL"))
+                self.assertEqual(connection.exec_driver_sql("SELECT expiry_date FROM inventory_batches ORDER BY id").scalars().all(), ["2026-06-09", None])
+                with self.assertRaises(RuntimeError):
+                    module.downgrade()
+                connection.exec_driver_sql("DELETE FROM inventory_batches WHERE expiry_date IS NULL")
+                module.downgrade()
+            columns = {column["name"]: column["nullable"] for column in inspect(connection).get_columns("inventory_batches")}
+            self.assertFalse(columns["expiry_date"])
 
     def test_startup_creates_only_account_tables(self) -> None:
         engine = memory_engine()

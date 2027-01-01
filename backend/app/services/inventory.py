@@ -1,7 +1,8 @@
 """Component 02 business rules: batch risk scoring, FEFO stock changes and the cost report.
 
 Everything that changes stock runs inside the caller's transaction. Batch rows are
-locked (SELECT ... FOR UPDATE on PostgreSQL) and used first-expiring batch first.
+locked (SELECT ... FOR UPDATE on PostgreSQL) and used first-expiring batch first. Batches
+without an expiry date come after all dated ones, oldest delivery first.
 """
 
 from __future__ import annotations
@@ -11,7 +12,7 @@ from datetime import date, timedelta
 from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
 
 from fastapi import HTTPException, status
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session, selectinload
 
 from app.models.inventory import Dish, Ingredient, InventoryBatch, RecipeIngredient, Restaurant, WasteRecord
@@ -26,6 +27,8 @@ UNUSED_SHARE_POINTS = Decimal("40")
 WASTE_HISTORY_POINTS = Decimal("10")
 WASTE_WINDOW_DAYS = 30
 NEAR_TERM_DAYS = 7  # stock expiring within this many days counts towards value at risk
+SLOW_MOVING_DAYS = 30  # usable stock for more days of normal use than this is slow-moving
+UNDATED_POINTS = 5  # without a date the score gets the lowest expiry points, same as a far date
 
 PERIOD_DAYS = {"day": 1, "week": 7, "month": 30}
 
@@ -92,6 +95,22 @@ def batch_risk_score(days_left: int, remaining: Decimal, unused: Decimal, waste_
     share = unused / remaining if remaining > 0 else ZERO
     total = Decimal(expiry_points(days_left)) + UNUSED_SHARE_POINTS * share + waste_points
     return min(100, _round_points(total))
+
+
+def undated_risk_score(remaining: Decimal, excess: Decimal, waste_points: Decimal) -> int:
+    """Score for a batch without an expiry date: the share beyond 30 days of use replaces the unused share.
+
+    It is at most 55, so stock is never High only because nobody typed a date.
+    """
+    share = excess / remaining if remaining > 0 else ZERO
+    return _round_points(Decimal(UNDATED_POINTS) + UNUSED_SHARE_POINTS * share + waste_points)
+
+
+def use_order(batch: InventoryBatch) -> tuple:
+    """First-expiring first; batches without a date last, oldest delivery first."""
+    if batch.expiry_date is None:
+        return (1, batch.received_date, batch.id)
+    return (0, batch.expiry_date, batch.id)
 
 
 # ----------------------------------------------------------------- units
@@ -163,7 +182,7 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
     waste_points = waste_history_points(waste_quantity, weekly)
     stocked = sorted(
         (batch for batch in ingredient.batches if Decimal(batch.quantity_remaining) > 0),
-        key=lambda batch: (batch.expiry_date, batch.id),
+        key=use_order,
     )
 
     batches: list[dict] = []
@@ -171,17 +190,22 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
     for batch in stocked:
         remaining = Decimal(batch.quantity_remaining)
         cost = Decimal(batch.purchase_cost_per_unit)
-        days_left = (batch.expiry_date - today).days
-        expired = days_left < 0
-        if expired:
-            expected_use = ZERO
+        undated = batch.expiry_date is None
+        days_left = None if undated else (batch.expiry_date - today).days
+        expired = not undated and days_left < 0
+        # Part of this batch that 30 days of normal use would not reach.
+        excess = ZERO if expired else remaining - min(remaining, max(ZERO, daily * SLOW_MOVING_DAYS - used_by_earlier))
+        if undated:
+            # Unused-at-expiry needs a date, so it stays unknown and no value is counted as at risk.
+            expected_use = unused = value_at_risk = ZERO
+            score = undated_risk_score(remaining, excess, waste_points)
         else:
-            window_use = max(ZERO, daily * days_left - used_by_earlier)
-            expected_use = min(remaining, window_use)
+            expected_use = ZERO if expired else min(remaining, max(ZERO, daily * days_left - used_by_earlier))
+            unused = remaining - expected_use
+            score = batch_risk_score(days_left, remaining, unused, waste_points)
+            value_at_risk = remaining * cost if expired else (unused * cost if days_left <= NEAR_TERM_DAYS else ZERO)
+        if not expired:
             used_by_earlier += remaining
-        unused = remaining - expected_use
-        score = batch_risk_score(days_left, remaining, unused, waste_points)
-        value_at_risk = remaining * cost if expired else (unused * cost if days_left <= NEAR_TERM_DAYS else ZERO)
         batches.append(
             {
                 "id": batch.id,
@@ -194,8 +218,8 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
                 "expiry_date": batch.expiry_date,
                 "days_to_expiry": days_left,
                 "expired": expired,
-                "expected_use_before_expiry": as_float(expected_use),
-                "unused_at_expiry": as_float(unused),
+                "expected_use_before_expiry": None if undated else as_float(expected_use),
+                "unused_at_expiry": None if undated else as_float(unused),
                 "risk_score": score,
                 "risk_level": risk_level(score),
                 "value_at_risk": as_float(value_at_risk),
@@ -204,22 +228,32 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
                 "_expected": expected_use,
                 "_value": value_at_risk,
                 "_cost": cost,
+                "_undated": undated,
+                "_excess": excess,
             }
         )
 
+    dated = [b for b in batches if not b["_undated"]]
     stock = sum((b["_remaining"] for b in batches), ZERO)
     expected_total = sum((b["_expected"] for b in batches), ZERO)
     value_at_risk = sum((b["_value"] for b in batches), ZERO)
     at_risk_quantity = sum(
-        (b["_remaining"] if b["expired"] else b["_unused"] for b in batches if b["expired"] or b["days_to_expiry"] <= NEAR_TERM_DAYS),
+        (b["_remaining"] if b["expired"] else b["_unused"] for b in dated if b["expired"] or b["days_to_expiry"] <= NEAR_TERM_DAYS),
         ZERO,
     )
     unit_cost = sum((b["_remaining"] * b["_cost"] for b in batches), ZERO) / stock if stock > 0 else ZERO
     score = max((b["risk_score"] for b in batches), default=0)
     level = risk_level(score)
-    earliest = batches[0] if batches else None
-    live = [b for b in batches if not b["expired"]]
+    earliest = dated[0] if dated else None
+    live = [b for b in dated if not b["expired"]]
     earliest_live_days = live[0]["days_to_expiry"] if live else None
+
+    usable = used_by_earlier
+    undated_quantity = sum((b["_remaining"] for b in batches if b["_undated"]), ZERO)
+    days_of_cover = usable / daily if daily > 0 else None
+    excess_quantity = sum((b["_excess"] for b in batches), ZERO)
+    excess_value = sum((b["_excess"] * b["_cost"] for b in batches), ZERO)
+    slow_moving = quantize(excess_quantity) > 0
 
     flags: list[str] = []
     if any(b["expired"] for b in batches):
@@ -229,6 +263,8 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
     unused_live = sum((b["_unused"] for b in live), ZERO)
     if live and earliest_live_days <= 14 and unused_live > expected_total * Decimal("0.25"):
         flags.append("overstock")
+    if slow_moving:
+        flags.append("Slow moving")
     if stock < weekly:
         flags.append("Understock")
     if not batches:
@@ -248,10 +284,18 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
                 else "Expiry is tomorrow" if earliest_live_days == 1
                 else f"The first batch expires in {earliest_live_days} days"
             )
-        factors.append(
-            f"About {_quantity_text(as_float(at_risk_quantity), unit)} may remain unused at expiry"
-            if at_risk_quantity > 0 else "Stock is within expected use before expiry"
-        )
+        if dated:
+            factors.append(
+                f"About {_quantity_text(as_float(at_risk_quantity), unit)} may remain unused at expiry"
+                if at_risk_quantity > 0 else "Stock is within expected use before expiry"
+            )
+        if undated_quantity > 0:
+            factors.append(f"{_quantity_text(as_float(undated_quantity), unit)} has no expiry date")
+        if slow_moving:
+            factors.append(
+                f"{_quantity_text(as_float(excess_quantity), unit)} is more than {SLOW_MOVING_DAYS} days of normal use"
+                if daily > 0 else "No normal use is recorded for this stock"
+            )
         if waste_quantity > 0:
             factors.append(f"{_quantity_text(as_float(waste_quantity), unit)} wasted in the last {WASTE_WINDOW_DAYS} days")
         else:
@@ -261,12 +305,18 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
 
     if level == "High":
         recommendation = "Use this stock first, review the next purchase, and prioritise dishes that use it."
+    elif slow_moving and daily <= 0:
+        recommendation = "Enter the expected 7-day use, or plan a dish that uses this stock. Do not order more for now."
+    elif slow_moving:
+        recommendation = f"Do not order more until the stock is below {SLOW_MOVING_DAYS} days of use, and plan dishes that use it."
     elif level == "Medium":
         recommendation = "Monitor daily usage and avoid increasing the next order."
     else:
         recommendation = "Maintain the current purchasing rhythm and rotate by delivery date."
     if any(b["expired"] for b in batches):
         recommendation = "Remove the expired stock and record it as waste, then use the remaining batches first."
+    elif undated_quantity > 0:
+        recommendation += " Check the stock without an expiry date by hand before using it."
 
     public_batches = [{k: v for k, v in b.items() if not k.startswith("_")} for b in batches]
     return {
@@ -288,6 +338,11 @@ def assess_ingredient(ingredient: Ingredient, waste_quantity: Decimal, today: da
         "recommendation": recommendation,
         "at_risk_quantity": as_float(at_risk_quantity),
         "value_at_risk": as_float(value_at_risk),
+        "undated_quantity": as_float(undated_quantity),
+        "days_of_cover": as_float(days_of_cover) if days_of_cover is not None else None,
+        "slow_moving": slow_moving,
+        "slow_moving_quantity": as_float(excess_quantity),
+        "slow_moving_value": as_float(excess_value),
         "batches": public_batches,
     }
 
@@ -315,6 +370,7 @@ def build_overview(db: Session, restaurant: Restaurant, today: date) -> dict:
             "medium_count": sum(1 for item in items if item["risk_level"] == "Medium"),
             "low_count": sum(1 for item in items if item["risk_level"] == "Low"),
             "understock_count": sum(1 for item in items if "Understock" in item["flags"] or "Out of stock" in item["flags"]),
+            "slow_moving_count": sum(1 for item in items if item["slow_moving"]),
             "value_at_risk": round(sum(item["value_at_risk"] for item in items), 4),
         },
         "items": items,
@@ -347,7 +403,7 @@ def _new_batch(db: Session, restaurant: Restaurant, ingredient: Ingredient, deli
     quantity = quantize(Decimal(delivery.quantity) * factor)
     cost = quantize(Decimal(delivery.purchase_cost_per_unit) / factor)
     received = delivery.received_date or today
-    if delivery.expiry_date < received:
+    if delivery.expiry_date is not None and delivery.expiry_date < received:
         raise HTTPException(422, "The expiry date cannot be before the received date.")
     if quantity <= 0:
         raise HTTPException(422, "The delivery quantity is too small.")
@@ -440,8 +496,8 @@ def update_batch(db: Session, restaurant: Restaurant, batch_id: int, payload, to
                 "received. Add a delivery for new stock.",
             )
         batch.quantity_remaining = remaining
-    if payload.expiry_date is not None:
-        if payload.expiry_date < batch.received_date:
+    if "expiry_date" in payload.model_fields_set:  # an explicit null removes the date
+        if payload.expiry_date is not None and payload.expiry_date < batch.received_date:
             raise HTTPException(422, "The expiry date cannot be before the received date.")
         batch.expiry_date = payload.expiry_date
     if payload.purchase_cost_per_unit is not None:
@@ -454,12 +510,12 @@ def update_batch(db: Session, restaurant: Restaurant, batch_id: int, payload, to
 
 # ----------------------------------------------------------------- stock movements
 def _lock_batches(db: Session, ingredient_id: int, today: date, *, include_expired: bool) -> list[InventoryBatch]:
-    """Stocked batches, first-expiring first, locked for the rest of the transaction."""
+    """Stocked batches in the order they are used, locked for the rest of the transaction."""
     statement = select(InventoryBatch).where(InventoryBatch.ingredient_id == ingredient_id, InventoryBatch.quantity_remaining > 0)
     if not include_expired:
-        statement = statement.where(InventoryBatch.expiry_date >= today)
+        statement = statement.where(or_(InventoryBatch.expiry_date.is_(None), InventoryBatch.expiry_date >= today))
     statement = statement.order_by(InventoryBatch.expiry_date, InventoryBatch.id).with_for_update()
-    return list(db.scalars(statement.execution_options(populate_existing=True)))
+    return sorted(db.scalars(statement.execution_options(populate_existing=True)), key=use_order)
 
 
 def _take_fifo(batches: list[InventoryBatch], quantity: Decimal) -> list[tuple[InventoryBatch, Decimal]]:

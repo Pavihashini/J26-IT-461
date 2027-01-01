@@ -167,6 +167,18 @@ Demand signals → dish prediction → ingredient totals → preparation recomme
 
 This makes the component a core decision-support engine for reducing waste before ingredients are prepared and consumed.
 
+## Component 02: stock without an expiry date, and slow-moving stock
+
+A delivery can be saved without an expiry date, for packages with no date on them. This is a calculated rule, not machine learning.
+
+- Dated stock is used first. Stock without a date comes after it, oldest delivery first.
+- An item is slow-moving when its unexpired stock is more than 30 days of its expected use, or when it has stock but no expected use. This works with or without dates.
+- The score of stock without a date is 5 points, plus 40 times the share beyond 30 days of use, plus up to 10 points for recent waste. It is at most 55, so it is never High.
+- Its value is not added to the value at risk, and the surplus page never proposes it as stock at risk.
+- The waste risk model below needs the days to expiry, so this stock gets no AI chance.
+
+The 30-day limit is a setting (`SLOW_MOVING_DAYS` in `backend/app/services/inventory.py`), not a value learned from data. Migration `0003` only makes `inventory_batches.expiry_date` optional; no saved row changes.
+
 ## Component 02: waste risk model
 
 A Random Forest classifier estimates the chance that a stock batch will be partly wasted (more than 2% of the delivery thrown away). It scores batches that have stock, are not expired and expire within 7 days. The chance is shown beside the rule score on the Stock risk tab; the rule score is separate and stays the baseline.
