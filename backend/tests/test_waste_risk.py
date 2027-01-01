@@ -95,6 +95,41 @@ class SavedModelTest(unittest.TestCase):
         self.assertEqual((result["probability"], result["alert"], result["reason"]), (None, False, "expired"))
 
 
+class ExplanationTest(unittest.TestCase):
+    ITEMS = [item([batch(1, 18, 1, unused=16), batch(2, 3, 3, unused=0), batch(3, 4, -1), batch(4, 9, 6, received=20, age=4, unused=5)], waste=6)]
+
+    def setUp(self) -> None:
+        wm.reset_model_cache()
+
+    def tearDown(self) -> None:
+        wm.reset_model_cache()
+
+    def test_base_plus_effects_is_the_chance(self) -> None:
+        rows = wm.assess(self.ITEMS, MONDAY, with_reasons=True)["batches"]
+        self.assertIsNone(rows[2]["explanation"])  # expired: no chance, so no reasons
+        for row in (rows[0], rows[1], rows[3]):
+            explanation = row["explanation"]
+            self.assertEqual([part["feature"] for part in explanation["effects"]], wm.FEATURE_COLUMNS)
+            self.assertAlmostEqual(explanation["base"] + sum(part["effect"] for part in explanation["effects"]), row["probability"], places=6)
+        self.assertEqual(rows[0]["explanation"]["effects"][0]["value"], 1)  # days_to_expiry
+
+    def test_large_unused_share_raises_the_chance(self) -> None:
+        effects = {part["feature"]: part["effect"] for part in wm.assess(self.ITEMS, MONDAY, with_reasons=True)["batches"][0]["explanation"]["effects"]}
+        self.assertEqual(max(effects, key=effects.get), "projected_unused_share")
+
+    def test_reasons_are_only_made_when_asked(self) -> None:
+        with patch.object(wm, "get_explainer") as explainer:
+            rows = wm.assess(self.ITEMS, MONDAY)["batches"]
+        explainer.assert_not_called()
+        self.assertTrue(all(row["explanation"] is None for row in rows))
+
+    def test_chances_still_work_without_shap(self) -> None:
+        with patch.object(wm, "get_explainer", side_effect=ImportError("no shap")), self.assertLogs(wm.__name__, "WARNING"):
+            rows = wm.assess(self.ITEMS, MONDAY, with_reasons=True)["batches"]
+        self.assertIsNotNone(rows[0]["probability"])
+        self.assertIsNone(rows[0]["explanation"])
+
+
 class WasteRiskApiTest(unittest.TestCase):
     """Runs against an in-memory SQLite database, never the real Neon database."""
 
@@ -153,6 +188,8 @@ class WasteRiskApiTest(unittest.TestCase):
         self.assertGreater(body["average_precision"], body["rule_score_average_precision"])
         self.assertAlmostEqual(body["batches"][0]["probability"], 0.91, delta=0.03)
         self.assertTrue(body["batches"][0]["alert"])
+        explanation = body["batches"][0]["explanation"]
+        self.assertAlmostEqual(explanation["base"] + sum(part["effect"] for part in explanation["effects"]), body["batches"][0]["probability"], places=6)
         self.assertEqual(self.client.get("/api/inventory/items", headers=headers).json(), before)
 
     def test_missing_model_file_gives_503_and_inventory_still_works(self) -> None:

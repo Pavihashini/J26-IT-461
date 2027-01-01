@@ -195,6 +195,27 @@ Results on the test part (21,020 rows, 6,215 batches). Alert limits were chosen 
 
 XGBoost scored slightly higher than the Random Forest, and Logistic Regression is almost as good. To repeat the comparison: `pip install -r requirements-train.txt`, then `python train_waste_model.py` in `backend`. The app itself does not need XGBoost.
 
+### Why the model gives a chance (SHAP)
+
+`GET /api/inventory/waste-risk` also returns an `explanation` for each scored batch, made with SHAP (`shap.TreeExplainer`). It starts from the average chance in the training rows (about 9%) and gives each of the 8 inputs a share of the difference, up or down. The start plus all shares is exactly the chance of that batch. The Stock risk tab shows the three largest shares in plain words.
+
+The shares describe how the model reasons. They do not prove what causes waste, and the model learned from batches made by a program. If `shap` is not installed, the chances still work and the reasons are left out.
+
+Average size of each share on 3,000 test rows, in percentage points of the chance:
+
+| Input | Points |
+|---|---|
+| `projected_unused_share` | 8.0 |
+| `days_of_cover` | 3.6 |
+| `remaining_share` | 1.2 |
+| `days_to_expiry` | 1.2 |
+| `recent_waste_share` | 1.1 |
+| `batch_age_days` | 0.9 |
+| `weekend_days_left` | 0.6 |
+| `cover_ahead_days` | 0.2 |
+
+To make these numbers and the chart `docs/waste-risk-shap.png` again: `python explain_waste_model.py` in `backend` (needs `requirements-train.txt`, no database).
+
 Based on Kalpana's Hotel menu data. The hotel supplied one list of 49 items. All daily figures, deliveries, expiry dates and waste were made by a computer program, not recorded. Results test the method and do not prove real-world accuracy.
 
 ## Component 03: surplus pricing and bidding

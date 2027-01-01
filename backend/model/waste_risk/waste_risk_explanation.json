@@ -1,0 +1,19 @@
+{
+  "method": "SHAP TreeExplainer",
+  "model": "Random Forest",
+  "rows": 3000,
+  "part": "test",
+  "average_chance_percent": 9.0,
+  "average_effect_points": {
+    "projected_unused_share": 7.97,
+    "days_of_cover": 3.63,
+    "remaining_share": 1.24,
+    "days_to_expiry": 1.16,
+    "recent_waste_share": 1.15,
+    "batch_age_days": 0.94,
+    "weekend_days_left": 0.59,
+    "cover_ahead_days": 0.25
+  },
+  "note": "Average size of each input's SHAP share, in percentage points of the chance. It describes the model, not proven causes of waste.",
+  "data_note": "Based on Kalpana's Hotel menu data. Deliveries, expiry dates and waste were made by a computer program, not recorded. Results do not prove real-world accuracy."
+}
